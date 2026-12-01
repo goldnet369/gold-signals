@@ -1,0 +1,33 @@
+name: Gold Signals
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: gold
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run signals
+        run: python gold_ob_signals.py
+        env:
+          BALE_TOKEN: ${{ secrets.BALE_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+          TWELVE_KEY: ${{ secrets.TWELVE_KEY }}
+      - name: Save state
+        run: |
+          git config user.name "gold-bot"
+          git config user.email "gold-bot@users.noreply.github.com"
+          if [ -n "$(git status --porcelain gold_state.json 2>/dev/null)" ]; then
+            git add gold_state.json
+            git commit -m "update state"
+            git pull --rebase -q
+            git push -q
+          fi
