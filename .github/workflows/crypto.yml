@@ -17,7 +17,7 @@ jobs:
           python-version: "3.12"
       - name: Run
         env:
-          BALE_TOKEN: ${{ secrets.BALE_TOKEN }}
+          BALE_TOKEN: ${{ secrets.CRYPTO_BALE_TOKEN }}
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
         run: python crypto_signals.py
       - name: Save state
