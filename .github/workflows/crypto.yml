@@ -1,0 +1,34 @@
+name: crypto-signals
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: crypto
+  cancel-in-progress: false
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run
+        env:
+          BALE_TOKEN: ${{ secrets.BALE_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+        run: python crypto_signals.py
+      - name: Save state
+        run: |
+          if [ -n "$(git status --porcelain crypto_state.json)" ]; then
+            git config user.name "bot"
+            git config user.email "bot@users.noreply.github.com"
+            git add crypto_state.json
+            git commit -m "state"
+            for i in 1 2 3; do
+              git pull --rebase && git push && break
+              sleep 3
+            done
+          fi
