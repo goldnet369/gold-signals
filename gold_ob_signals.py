@@ -16,8 +16,9 @@ CAL_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json"
 PRE_NEWS_MIN = 15
 POST_NEWS_MIN = 60
 WARN_BEFORE_MIN = 60
-NEWS_RANGE_ATR = 1.0
-NEWS_BODY_RATIO = 0.5
+NEWS_RANGE_ATR = 0.7
+NEWS_BODY_RATIO = 0.35
+NEWS_MAX_R_ATR = 6.0
 
 TITLES_FA = [
     ("non-farm", "اشتغال غیرکشاورزی (NFP)"),
@@ -243,7 +244,7 @@ def news_signals(closed, cur, a, events, now):
         else:
             sl = x["h"] + SL_BUFFER_ATR * a
             r = sl - entry
-        if r <= 0 or r > MAX_R_ATR * a:
+        if r <= 0 or r > NEWS_MAX_R_ATR * a:
             continue
         sgn = 1 if buy else -1
         res.append({
