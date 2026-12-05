@@ -18,6 +18,7 @@ SL_BUFFER_ATR = 0.25
 MAX_R_ATR = 4.0
 EMA_N = 50
 MAX_SEND = 5
+TRADE_EXPIRE_H = 48
 UTC = timezone.utc
 
 
@@ -45,6 +46,18 @@ def send_bale(text):
     url = "https://tapi.bale.ai/bot%s/sendMessage" % os.environ["BALE_TOKEN"]
     r = http_post(url, {"chat_id": os.environ["BALE_CHAT_ID"], "text": text})
     return bool(r.get("ok"))
+
+
+def send_report(text):
+    token = os.environ.get("REPORT_BALE_TOKEN") or os.environ["BALE_TOKEN"]
+    chat = os.environ.get("REPORT_CHAT_ID") or os.environ["BALE_CHAT_ID"]
+    url = "https://tapi.bale.ai/bot%s/sendMessage" % token
+    try:
+        r = http_post(url, {"chat_id": chat, "text": text})
+        return bool(r.get("ok"))
+    except Exception as e:
+        print("report send failed:", str(e)[:100])
+        return False
 
 
 def cd(ts, o, h, l, c):
@@ -185,6 +198,7 @@ def find_bull(c, cur, a):
 
 
 def build_signals(coin, c, cur, a, flipped):
+    cts = cur["t"].isoformat()
     res = []
     for z in find_bull(c, cur, a):
         entry = cur["c"]
@@ -199,7 +213,7 @@ def build_signals(coin, c, cur, a, flipped):
         res.append({
             "coin": coin, "dir": "SELL" if flipped else "BUY",
             "key": "%s-%s-%s" % ("S" if flipped else "B", coin, z["time"].isoformat()),
-            "entry": entry, "sl": sl, "tps": tps, "lo": lo, "hi": hi,
+            "entry": entry, "sl": sl, "tps": tps, "lo": lo, "hi": hi, "ct": cts,
         })
     return res
 
@@ -226,7 +240,7 @@ def format_msg(s, now):
     tehran = (now + timedelta(hours=3, minutes=30)).strftime("%H:%M")
     risk = abs(s["entry"] - s["sl"]) / s["entry"] * 100
     text = (
-        "%s سیگنال %s %s/USDT - M15 (ارز دیجیتال)\n\n"
+        "🪙 کریپتو | %s سیگنال %s %s/USDT - M15\n\n"
         "📍 ورود: %s\n"
         "🛑 حد ضرر: %s (%.1f٪ فاصله)\n"
         "🎯 TP1: %s\n"
@@ -241,6 +255,53 @@ def format_msg(s, now):
         text += "ℹ️ این طلای دیجیتاله و قیمتش با XAUUSD متاتریدر چند دلار فرق داره.\n"
     text += "⚠️ بازار کریپتو پرنوسانه. با حجم کم وارد شو و قیمت لحظه‌ای رو چک کن. سیگنال تضمینی نیست."
     return text
+
+
+def update_trade(t, cs, now):
+    buy = t["dir"] == "BUY"
+    ct = datetime.fromisoformat(t["ct"])
+    hits = 0
+    for x in cs:
+        if x["t"] <= ct:
+            continue
+        sl_hit = x["l"] <= t["sl"] if buy else x["h"] >= t["sl"]
+        if sl_hit:
+            return {"done": True, "hits": hits, "r": (sum(range(1, hits + 1)) - (3 - hits)) / 3.0, "why": "SL"}
+        while hits < 3:
+            tp = t["tps"][hits]
+            if (buy and x["h"] >= tp) or ((not buy) and x["l"] <= tp):
+                hits += 1
+            else:
+                break
+        if hits == 3:
+            return {"done": True, "hits": 3, "r": 2.0, "why": "TP3"}
+    if now - datetime.fromisoformat(t["opened"]) > timedelta(hours=TRADE_EXPIRE_H):
+        r_unit = abs(t["entry"] - t["sl"])
+        px = cs[-1]["c"]
+        cur_r = ((px - t["entry"]) if buy else (t["entry"] - px)) / r_unit
+        rest = 3 - hits
+        total = (sum(range(1, hits + 1)) + rest * max(-1.0, cur_r)) / 3.0
+        return {"done": True, "hits": hits, "r": total, "why": "EXP"}
+    return {"done": False, "hits": hits}
+
+
+def stats_line(st):
+    n = st.get("n", 0)
+    if n == 0:
+        return "📊 هنوز معامله‌ی بسته‌شده‌ای نداریم."
+    return "📊 آمار کل: %d معامله | برد %d٪ | مجموع %+.1f R" % (n, round(100.0 * st.get("wins", 0) / n), st.get("r", 0.0))
+
+
+def result_msg(t, res, st):
+    buy = t["dir"] == "BUY"
+    why = {"SL": "حد ضرر خورد", "TP3": "هر سه هدف گرفته شد", "EXP": "بعد از ۴۸ ساعت بسته شد"}[res["why"]]
+    icon = "✅" if res["r"] > 0 else "❌"
+    return ("%s نتیجه معامله‌ی آزمایشی %s/USDT (%s)\n"
+            "🧾 %s\n"
+            "🎯 اهداف گرفته‌شده: %d از ۳\n"
+            "💰 نتیجه: %+.2f R\n\n%s\n"
+            "(معامله‌ی مجازی، بدون کارمزد)") % (
+        icon, t["coin"], "خرید" if buy else "فروش", why, res["hits"], res["r"], stats_line(st))
 
 
 def load_state():
@@ -270,6 +331,32 @@ def main():
             state["init"] = True
             changed = True
 
+    st = state.setdefault("stats", {"n": 0, "wins": 0, "r": 0.0})
+    state.setdefault("trades", [])
+    state.setdefault("closed", [])
+    csmap = {c: cs for c, n, cs in ok}
+    still = []
+    for t in state["trades"]:
+        cs = csmap.get(t["coin"])
+        if not cs:
+            still.append(t)
+            continue
+        res = update_trade(t, cs, now)
+        if not res["done"]:
+            still.append(t)
+            continue
+        st["n"] += 1
+        st["wins"] += 1 if res["r"] > 0 else 0
+        st["r"] = round(st["r"] + res["r"], 4)
+        state["closed"].append({"coin": t["coin"], "dir": t["dir"], "opened": t["opened"],
+                                "r": round(res["r"], 3), "why": res["why"], "hits": res["hits"]})
+        send_report(result_msg(t, res, st))
+        print("closed", t["coin"], res)
+        changed = True
+    if len(still) != len(state["trades"]):
+        changed = True
+    state["trades"] = still
+
     signals = []
     for coin, name, cs in ok:
         cur = cs[-1]
@@ -284,6 +371,16 @@ def main():
         elif trend == -1:
             signals += build_signals(coin, flip(closed), flip([cur])[0], a, True)
 
+    tl = now + timedelta(hours=3, minutes=30)
+    skey = "SUM-" + tl.date().isoformat()
+    if tl.hour >= 21 and skey not in state["sent"] and state["stats"]["n"] > 0:
+        day = [c for c in state["closed"] if (datetime.fromisoformat(c["opened"]) + timedelta(hours=3, minutes=30)).date() == tl.date()]
+        dr = sum(c["r"] for c in day)
+        if send_report("🗓 خلاصه‌ی امروز (معامله‌ی آزمایشی)\nمعامله‌های بسته‌شده‌ی امروز: %d | مجموع %+.1f R\n%s\nمعامله‌های باز: %d" % (
+                len(day), dr, stats_line(state["stats"]), len(state["trades"]))):
+            state["sent"].append(skey)
+            changed = True
+
     sent = 0
     for s in signals:
         if s["key"] in state["sent"]:
@@ -292,11 +389,14 @@ def main():
             break
         if send_bale(format_msg(s, now)):
             state["sent"].append(s["key"])
+            state["trades"].append({"coin": s["coin"], "dir": s["dir"], "entry": s["entry"], "sl": s["sl"],
+                                    "tps": s["tps"], "ct": s["ct"], "opened": now.isoformat()})
             changed = True
             sent += 1
             print("sent", s["key"])
     if changed:
         state["sent"] = state["sent"][-500:]
+        state["closed"] = state.get("closed", [])[-300:]
         with open(STATE_FILE, "w") as f:
             json.dump(state, f)
 
