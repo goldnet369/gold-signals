@@ -18,8 +18,14 @@ SL_BUFFER_ATR = 0.25
 MAX_R_ATR = 4.0
 EMA_N = 50
 MAX_SEND = 5
-TRADE_EXPIRE_H = 48
+CONFIRM_BARS = 6
+WIDE_SL_ATR = 0.6
+MAX_PER_DAY = 20
 UTC = timezone.utc
+
+
+def utcnow():
+    return datetime.now(UTC)
 
 
 def http_get(url):
@@ -235,6 +241,57 @@ def fmt(p):
     return ("%." + str(d) + "f") % p
 
 
+def h4_trend(c):
+    b = {}
+    for x in c:
+        b.setdefault((x["t"].date(), x["t"].hour // 4), []).append(x)
+    cl = [b[k][-1]["c"] for k in sorted(b) if len(b[k]) == 16]
+    if len(cl) < 25:
+        return 0
+    ema = sum(cl[:21]) / 21
+    kf = 2 / 22
+    for p in cl[21:]:
+        ema = p * kf + ema * (1 - kf)
+    return 1 if cl[-1] > ema else -1
+
+
+def check_pending(p, closed):
+    """Return ('wait'|'drop'|'go', candle). Confirmation = a closed candle after the touch candle
+    that closes beyond the zone in the signal direction."""
+    buy = p["dir"] == "BUY"
+    ct = datetime.fromisoformat(p["ct"])
+    after = [x for x in closed if x["t"] > ct][:CONFIRM_BARS]
+    for x in after:
+        if buy:
+            if x["c"] < p["lo"]:
+                return "drop", None
+            if x["c"] > p["hi"] and x["c"] > x["o"]:
+                return "go", x
+        else:
+            if x["c"] > p["hi"]:
+                return "drop", None
+            if x["c"] < p["lo"] and x["c"] < x["o"]:
+                return "go", x
+    if len(after) >= CONFIRM_BARS:
+        return "drop", None
+    return "wait", None
+
+
+def final_signal(p, x):
+    buy = p["dir"] == "BUY"
+    entry = x["c"]
+    sl = (p["lo"] - WIDE_SL_ATR * p["atr"]) if buy else (p["hi"] + WIDE_SL_ATR * p["atr"])
+    r = abs(entry - sl)
+    if r <= 0 or r > MAX_R_ATR * 1.3 * p["atr"]:
+        return None
+    if (buy and entry <= sl) or ((not buy) and entry >= sl):
+        return None
+    sg = 1 if buy else -1
+    return {"coin": p["coin"], "dir": p["dir"], "key": p["key"], "entry": entry, "sl": sl,
+            "tps": [entry + sg * r * m for m in (1, 2, 3)], "lo": p["lo"], "hi": p["hi"],
+            "ct": x["t"].isoformat()}
+
+
 def format_msg(s, now):
     buy = s["dir"] == "BUY"
     tehran = (now + timedelta(hours=3, minutes=30)).strftime("%H:%M")
@@ -247,6 +304,7 @@ def format_msg(s, now):
         "🎯 TP2: %s\n"
         "🎯 TP3: %s\n\n"
         "📦 ناحیه Order Block: %s تا %s\n"
+        "✔️ تأییدشده: کندل بسته‌شده در جهت سیگنال\n"
         "⏰ ساعت تهران: %s\n\n"
     ) % ("🟢" if buy else "🔴", "خرید" if buy else "فروش", s["coin"],
          fmt(s["entry"]), fmt(s["sl"]), risk, fmt(s["tps"][0]), fmt(s["tps"][1]),
@@ -260,7 +318,12 @@ def format_msg(s, now):
     return text
 
 
+TRADE_EXPIRE_H = 48
+
+
 def update_trade(t, cs, now):
+    """Replay candles after entry. Position = 3 equal parts exiting at TP1/TP2/TP3, shared SL.
+    If SL and a TP are hit in the same candle, SL is assumed first (conservative)."""
     buy = t["dir"] == "BUY"
     ct = datetime.fromisoformat(t["ct"])
     hits = 0
@@ -319,7 +382,7 @@ def load_state():
 
 
 def main():
-    now = datetime.now(UTC)
+    now = utcnow()
     with ThreadPoolExecutor(max_workers=5) as ex:
         results = list(ex.map(fetch_coin, COINS))
     ok = [(c, n, cs) for c, n, cs in results if cs]
@@ -352,7 +415,7 @@ def main():
             still.append(t)
             continue
         st["n"] += 1
-        st["wins"] += 1 if res["hits"] >= 1 else 0
+        st["wins"] += 1 if res["r"] > 0 else 0
         st["r"] = round(st["r"] + res["r"], 4)
         state["closed"].append({"coin": t["coin"], "dir": t["dir"], "opened": t["opened"],
                                 "r": round(res["r"], 3), "why": res["why"], "hits": res["hits"]})
@@ -363,7 +426,29 @@ def main():
         changed = True
     state["trades"] = still
 
+    pend = state.setdefault("pending", [])
+    btc_cs = csmap.get("BTC")
+    btc_dir = h1_trend(btc_cs[:-1]) if btc_cs else 0
     signals = []
+    keep = []
+    for p in pend:
+        cs_ = csmap.get(p["coin"])
+        if not cs_:
+            keep.append(p)
+            continue
+        what, x = check_pending(p, cs_[:-1])
+        if what == "wait":
+            keep.append(p)
+        else:
+            state["sent"].append("P-" + p["key"])
+            if what == "go":
+                sg = final_signal(p, x)
+                if sg:
+                    signals.append(sg)
+    if len(keep) != len(pend):
+        changed = True
+    pend = keep
+    have = set(p["key"] for p in pend)
     for coin, name, cs in ok:
         cur = cs[-1]
         if now - cur["t"] > timedelta(minutes=30):
@@ -372,14 +457,26 @@ def main():
         closed = cs[:-1]
         a = calc_atr(closed)
         trend = h1_trend(closed)
-        if trend == 1:
-            signals += build_signals(coin, closed, cur, a, False)
-        elif trend == -1:
-            signals += build_signals(coin, flip(closed), flip([cur])[0], a, True)
+        if trend == 0:
+            continue
+        if h4_trend(closed) != trend:
+            continue
+        if coin != "BTC" and btc_dir != trend:
+            continue
+        found = build_signals(coin, closed, cur, a, False) if trend == 1 else \
+            build_signals(coin, flip(closed), flip([cur])[0], a, True)
+        for z in found:
+            if z["key"] in state["sent"] or ("P-" + z["key"]) in state["sent"] or z["key"] in have:
+                continue
+            pend.append({"coin": coin, "dir": z["dir"], "key": z["key"], "lo": z["lo"], "hi": z["hi"],
+                         "atr": a, "ct": z["ct"]})
+            have.add(z["key"])
+            changed = True
+    state["pending"] = pend[-60:]
 
     tl = now + timedelta(hours=3, minutes=30)
     skey = "SUM-" + tl.date().isoformat()
-    if tl.hour >= 21 and skey not in state["sent"] and state["stats"]["n"] > 0:
+    if tl.hour >= 21 and skey not in state["sent"] and state.get("stats", {}).get("n", 0) > 0:
         day = [c for c in state["closed"] if (datetime.fromisoformat(c["opened"]) + timedelta(hours=3, minutes=30)).date() == tl.date()]
         dw = sum(1 for c in day if c.get("hits", 0) >= 1)
         if send_report("🗓 خلاصه‌ی امروز (معامله‌ی مجازی)\nمعامله‌های بسته‌شده‌ی امروز: %d | سود %d | ضرر %d\n\n%s\nمعامله‌های باز: %d" % (
@@ -388,10 +485,15 @@ def main():
             changed = True
 
     sent = 0
+    dkey = tl.date().isoformat()
+    day = state.setdefault("day", {"d": dkey, "n": 0})
+    if day.get("d") != dkey:
+        day["d"] = dkey
+        day["n"] = 0
     for s in signals:
         if s["key"] in state["sent"]:
             continue
-        if sent >= MAX_SEND:
+        if sent >= MAX_SEND or day["n"] >= MAX_PER_DAY:
             break
         if send_bale(format_msg(s, now)):
             state["sent"].append(s["key"])
@@ -399,6 +501,7 @@ def main():
                                     "tps": s["tps"], "ct": s["ct"], "opened": now.isoformat()})
             changed = True
             sent += 1
+            day["n"] += 1
             print("sent", s["key"])
     if changed:
         state["sent"] = state["sent"][-500:]
