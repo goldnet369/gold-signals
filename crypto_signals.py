@@ -253,6 +253,9 @@ def format_msg(s, now):
          fmt(s["tps"][2]), fmt(s["lo"]), fmt(s["hi"]), tehran)
     if s["coin"] in DIGITAL_GOLD:
         text += "ℹ️ این طلای دیجیتاله و قیمتش با XAUUSD متاتریدر چند دلار فرق داره.\n"
+    lev = max(1, min(10, int(20 / max(risk, 0.05))))
+    text += "⚙️ اهرم پیشنهادی: %dx (ایزوله / Isolated)\n" % lev
+    text += "💥 اگر حد ضرر بخوره، حدود %d٪ از مارجین همین معامله از دست می‌ره.\n\n" % round(risk * lev)
     text += "⚠️ بازار کریپتو پرنوسانه. با حجم کم وارد شو و قیمت لحظه‌ای رو چک کن. سیگنال تضمینی نیست."
     return text
 
@@ -266,7 +269,7 @@ def update_trade(t, cs, now):
             continue
         sl_hit = x["l"] <= t["sl"] if buy else x["h"] >= t["sl"]
         if sl_hit:
-            return {"done": True, "hits": hits, "why": "SL"}
+            return {"done": True, "hits": hits, "r": (sum(range(1, hits + 1)) - (3 - hits)) / 3.0, "why": "SL"}
         while hits < 3:
             tp = t["tps"][hits]
             if (buy and x["h"] >= tp) or ((not buy) and x["l"] <= tp):
@@ -274,9 +277,14 @@ def update_trade(t, cs, now):
             else:
                 break
         if hits == 3:
-            return {"done": True, "hits": 3, "why": "TP3"}
+            return {"done": True, "hits": 3, "r": 2.0, "why": "TP3"}
     if now - datetime.fromisoformat(t["opened"]) > timedelta(hours=TRADE_EXPIRE_H):
-        return {"done": True, "hits": hits, "why": "EXP"}
+        r_unit = abs(t["entry"] - t["sl"])
+        px = cs[-1]["c"]
+        cur_r = ((px - t["entry"]) if buy else (t["entry"] - px)) / r_unit
+        rest = 3 - hits
+        total = (sum(range(1, hits + 1)) + rest * max(-1.0, cur_r)) / 3.0
+        return {"done": True, "hits": hits, "r": total, "why": "EXP"}
     return {"done": False, "hits": hits}
 
 
@@ -284,23 +292,19 @@ def stats_line(st):
     n = st.get("n", 0)
     if n == 0:
         return "📊 هنوز معامله‌ی بسته‌شده‌ای نداریم."
-    w = st.get("wins", 0)
-    return ("📊 آمار کل: %d معامله | سود %d | ضرر %d\n"
-            "🎯 TP1: %d بار | TP2: %d بار | TP3: %d بار") % (
-        n, w, n - w, st.get("tp1", 0), st.get("tp2", 0), st.get("tp3", 0))
+    return "📊 آمار کل: %d معامله | برد %d٪ | مجموع %+.1f R" % (n, round(100.0 * st.get("wins", 0) / n), st.get("r", 0.0))
 
 
 def result_msg(t, res, st):
     buy = t["dir"] == "BUY"
-    h = res["hits"]
-    win = h >= 1
-    lines = ["%s %s/USDT (%s) | %s" % (
-        "✅" if win else "❌", t["coin"], "خرید" if buy else "فروش", "سود" if win else "ضرر")]
-    for i in range(3):
-        lines.append("🎯 TP%d: %s" % (i + 1, "خورد ✅" if h > i else "نخورد ❌"))
-    if res["why"] == "EXP":
-        lines.append("⏱ بعد از ۴۸ ساعت بسته شد")
-    return "\n".join(lines) + "\n\n" + stats_line(st) + "\n(معامله‌ی مجازی)"
+    why = {"SL": "حد ضرر خورد", "TP3": "هر سه هدف گرفته شد", "EXP": "بعد از ۴۸ ساعت بسته شد"}[res["why"]]
+    icon = "✅" if res["r"] > 0 else "❌"
+    return ("%s نتیجه معامله‌ی آزمایشی %s/USDT (%s)\n"
+            "🧾 %s\n"
+            "🎯 اهداف گرفته‌شده: %d از ۳\n"
+            "💰 نتیجه: %+.2f R\n\n%s\n"
+            "(معامله‌ی مجازی، بدون کارمزد)") % (
+        icon, t["coin"], "خرید" if buy else "فروش", why, res["hits"], res["r"], stats_line(st))
 
 
 def load_state():
@@ -330,7 +334,7 @@ def main():
             state["init"] = True
             changed = True
 
-    st = state.setdefault("stats2", {"n": 0, "wins": 0, "tp1": 0, "tp2": 0, "tp3": 0})
+    st = state.setdefault("stats", {"n": 0, "wins": 0, "r": 0.0})
     state.setdefault("trades", [])
     state.setdefault("closed", [])
     csmap = {c: cs for c, n, cs in ok}
@@ -345,12 +349,10 @@ def main():
             still.append(t)
             continue
         st["n"] += 1
-        st["wins"] += 1 if res["hits"] >= 1 else 0
-        for i in range(res["hits"]):
-            k = "tp%d" % (i + 1)
-            st[k] = st.get(k, 0) + 1
+        st["wins"] += 1 if res["r"] > 0 else 0
+        st["r"] = round(st["r"] + res["r"], 4)
         state["closed"].append({"coin": t["coin"], "dir": t["dir"], "opened": t["opened"],
-                                "why": res["why"], "hits": res["hits"]})
+                                "r": round(res["r"], 3), "why": res["why"], "hits": res["hits"]})
         send_report(result_msg(t, res, st))
         print("closed", t["coin"], res)
         changed = True
@@ -374,11 +376,11 @@ def main():
 
     tl = now + timedelta(hours=3, minutes=30)
     skey = "SUM-" + tl.date().isoformat()
-    if tl.hour >= 21 and skey not in state["sent"] and st["n"] > 0:
+    if tl.hour >= 21 and skey not in state["sent"] and state["stats"]["n"] > 0:
         day = [c for c in state["closed"] if (datetime.fromisoformat(c["opened"]) + timedelta(hours=3, minutes=30)).date() == tl.date()]
-        dw = sum(1 for c in day if c.get("hits", 0) >= 1)
-        if send_report("🗓 خلاصه‌ی امروز (معامله‌ی آزمایشی)\nمعامله‌های بسته‌شده‌ی امروز: %d | سود %d | ضرر %d\n%s\nمعامله‌های باز: %d" % (
-                len(day), dw, len(day) - dw, stats_line(st), len(state["trades"]))):
+        dr = sum(c["r"] for c in day)
+        if send_report("🗓 خلاصه‌ی امروز (معامله‌ی آزمایشی)\nمعامله‌های بسته‌شده‌ی امروز: %d | مجموع %+.1f R\n%s\nمعامله‌های باز: %d" % (
+                len(day), dr, stats_line(state["stats"]), len(state["trades"]))):
             state["sent"].append(skey)
             changed = True
 
