@@ -60,6 +60,7 @@ def send_report(text):
     url = "https://tapi.bale.ai/bot%s/sendMessage" % token
     try:
         r = http_post(url, {"chat_id": chat, "text": text})
+        print("report resp:", str(r)[:200])
         return bool(r.get("ok"))
     except Exception as e:
         print("report send failed:", str(e)[:100])
@@ -592,7 +593,7 @@ def main():
     diag["r"] = diag["r"][-300:]
     changed = True
     print("diag:", dg, "zones today:", len(diag["z"]), "rejection ok today:", len(diag["r"]))
-    skey = "SUM-" + tl.date().isoformat()
+    skey = "SUM2-" + tl.date().isoformat()
     if tl.hour >= 21 and skey not in state["sent"]:
         rows_ = []
         for v, nm in (("A", "A فعلی"), ("B", "B + روند بیت‌کوین"), ("C", "C + روند و قدرت بیت‌کوین (سیگنال‌های کانال)")):
