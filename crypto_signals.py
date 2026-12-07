@@ -287,6 +287,80 @@ def fast_trend(c):
     return 0
 
 
+def fetch_btc_h1():
+    """BTC 1h candles (needed for the EMA200 / ADX market regime). Returns None on failure."""
+    urls = [
+        ("https://data-api.binance.vision/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=400", "bn"),
+        ("https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=1h&limit=400", "bn"),
+        ("https://api.bybit.com/v5/market/kline?category=spot&symbol=BTCUSDT&interval=60&limit=400", "by"),
+    ]
+    for url, kind in urls:
+        try:
+            d = http_get(url)
+            if kind == "bn":
+                rows = [cd(int(x[0]) / 1000, x[1], x[2], x[3], x[4]) for x in d]
+            else:
+                rows = [cd(int(x[0]) / 1000, x[1], x[2], x[3], x[4]) for x in d["result"]["list"]][::-1]
+            rows.sort(key=lambda x: x["t"])
+            if len(rows) >= 250:
+                return rows
+        except Exception as e:
+            print("btc h1 fetch failed:", type(e).__name__, str(e)[:60])
+    return None
+
+
+def rma(vals, n):
+    out = [None] * len(vals)
+    if len(vals) < n:
+        return out
+    e = sum(vals[:n]) / n
+    out[n - 1] = e
+    for i in range(n, len(vals)):
+        e = (e * (n - 1) + vals[i]) / n
+        out[i] = e
+    return out
+
+
+def adx_last(rows, n=14):
+    if len(rows) < 3 * n:
+        return None
+    tr, pdm, mdm = [rows[0]["h"] - rows[0]["l"]], [0.0], [0.0]
+    for i in range(1, len(rows)):
+        p = rows[i - 1]
+        x = rows[i]
+        tr.append(max(x["h"] - x["l"], abs(x["h"] - p["c"]), abs(x["l"] - p["c"])))
+        up, dn = x["h"] - p["h"], p["l"] - x["l"]
+        pdm.append(up if up > dn and up > 0 else 0.0)
+        mdm.append(dn if dn > up and dn > 0 else 0.0)
+    a, ps, ms = rma(tr, n), rma(pdm, n), rma(mdm, n)
+    dx = []
+    for i in range(len(rows)):
+        if a[i] in (None, 0) or ps[i] is None:
+            continue
+        pdi, mdi = 100 * ps[i] / a[i], 100 * ms[i] / a[i]
+        dx.append(100 * abs(pdi - mdi) / (pdi + mdi) if pdi + mdi else 0)
+    r = rma(dx, n)
+    return r[-1] if r and r[-1] is not None else None
+
+
+def btc_regime(h1, t):
+    """(ADX, long-term trend) from BTC 1h bars fully completed before candle time t."""
+    lim = t.replace(minute=0, second=0) - timedelta(hours=1)
+    bars = [x for x in h1 if x["t"] <= lim]
+    if len(bars) < 210:
+        return None, 0
+    c = [x["c"] for x in bars]
+    e50 = ema_series(c, 50)[-1]
+    e200 = ema_series(c, 200)[-1]
+    if c[-1] > e200 and e50 > e200:
+        tr = 1
+    elif c[-1] < e200 and e50 < e200:
+        tr = -1
+    else:
+        tr = 0
+    return adx_last(bars), tr
+
+
 def rejection_signal(z, a, cur, price):
     """Signal on the zone-touch candle itself, only if it closed back out of the zone in signal direction."""
     buy = z["dir"] == "BUY"
@@ -446,9 +520,11 @@ def main():
         st["n"] += 1
         st["wins"] += 1 if res["r"] > 0 else 0
         st["r"] = round(st["r"] + res["r"], 4)
-        state["closed"].append({"coin": t["coin"], "dir": t["dir"], "opened": t["opened"],
+        v = t.get("v", "L")
+        state["closed"].append({"coin": t["coin"], "dir": t["dir"], "opened": t["opened"], "v": v,
                                 "r": round(res["r"], 3), "why": res["why"], "hits": res["hits"]})
-        send_report(result_msg(t, res, state["closed"]))
+        if v == "C":
+            send_report(result_msg(t, res, [c for c in state["closed"] if c.get("v") == "C"]))
         print("closed", t["coin"], res)
         changed = True
     if len(still) != len(state["trades"]):
@@ -459,6 +535,13 @@ def main():
     btc_cs = csmap.get("BTC")
     btc_dir = h1_trend(btc_cs[:-2]) if btc_cs and len(btc_cs) > 300 else 0
     signals = []
+    dg = {"coins": 0, "trend": 0, "btcok": 0, "zones": 0, "rej": 0, "btc_dir": btc_dir}
+    diag = state.setdefault("diag", {"d": "", "z": [], "r": []})
+    regime = None
+    btc_h1 = fetch_btc_h1()
+    if btc_h1 and btc_cs and len(btc_cs) > 2:
+        regime = btc_regime(btc_h1, btc_cs[-2]["t"])
+        print("btc regime adx=%s trend=%s" % (regime[0], regime[1]))
     for coin, name, cs in ok:
         if len(cs) < 300:
             continue
@@ -468,29 +551,68 @@ def main():
         cur = cs[-2]
         w = cs[:-2]
         a = calc_atr(w)
+        dg["coins"] += 1
         trend = h1_trend(w)
         if trend == 0:
             continue
         if h4_trend(w) != trend or fast_trend(w) != trend:
             continue
+        dg["trend"] += 1
         if coin != "BTC" and btc_dir != trend:
             continue
+        dg["btcok"] += 1
         found = build_signals(coin, w, cur, a, False) if trend == 1 else \
             build_signals(coin, flip(w), flip([cur])[0], a, True)
         for z in found:
+            if z["key"] not in diag["z"]:
+                diag["z"].append(z["key"])
             if z["key"] in state["sent"]:
                 continue
             sg = rejection_signal(z, a, cur, cs[-1]["c"])
             if sg:
+                if z["key"] not in diag["r"]:
+                    diag["r"].append(z["key"])
+                dv = 1 if sg["dir"] == "BUY" else -1
+                adx_v, btr = regime if regime else (None, 0)
+                vs = ["A"]
+                if btr == dv:
+                    vs.append("B")
+                    if adx_v is not None and adx_v >= 25:
+                        vs.append("C")
+                sg["vs"] = vs
                 signals.append(sg)
 
     tl = now + timedelta(hours=3, minutes=30)
+    if diag.get("d") != tl.date().isoformat():
+        diag["d"] = tl.date().isoformat()
+        diag["z"] = []
+        diag["r"] = []
+    diag["last"] = dg
+    diag["z"] = diag["z"][-300:]
+    diag["r"] = diag["r"][-300:]
+    changed = True
+    print("diag:", dg, "zones today:", len(diag["z"]), "rejection ok today:", len(diag["r"]))
     skey = "SUM-" + tl.date().isoformat()
-    if tl.hour >= 21 and skey not in state["sent"] and state.get("stats", {}).get("n", 0) > 0:
-        day = [c for c in state["closed"] if (datetime.fromisoformat(c["opened"]) + timedelta(hours=3, minutes=30)).date() == tl.date()]
-        dw = sum(1 for c in day if c.get("hits", 0) >= 1)
-        if send_report("🗓 خلاصه‌ی امروز (معامله‌ی مجازی)\nمعامله‌های بسته‌شده‌ی امروز: %d | سود %d | ضرر %d\n\n%s\nمعامله‌های باز: %d" % (
-                len(day), dw, len(day) - dw, stats_block(state["closed"]), len(state["trades"]))):
+    if tl.hour >= 21 and skey not in state["sent"]:
+        rows_ = []
+        for v, nm in (("A", "A فعلی"), ("B", "B + روند بیت‌کوین"), ("C", "C + روند و قدرت بیت‌کوین (سیگنال‌های کانال)")):
+            cl = [c for c in state["closed"] if c.get("v") == v]
+            if not cl:
+                rows_.append("%s: هنوز معامله‌ای بسته نشده" % nm)
+                continue
+            w = sum(1 for c in cl if c.get("hits", 0) >= 1)
+            tot = sum(c.get("r", 0) for c in cl)
+            rows_.append("%s\n   %d معامله | سود %d | ضرر %d | مجموع %+.1f واحد ریسک" % (nm, len(cl), w, len(cl) - w, tot))
+        openv = {}
+        for t in state["trades"]:
+            openv[t.get("v", "L")] = openv.get(t.get("v", "L"), 0) + 1
+        lastd = diag.get("last", {})
+        status = ("🔎 وضعیت ربات امروز: ناحیه‌ی لمس‌شده: %d | کندل برگشتی تأییدکننده: %d\n"
+                  "آخرین بررسی: %d ارز خوانده شد، %d ارز هم‌جهت با روند ۱ساعته/۴ساعته، %d ارز هم‌جهت با بیت‌کوین (روند بیت‌کوین: %s)\n\n" % (
+                      len(diag["z"]), len(diag["r"]), lastd.get("coins", 0), lastd.get("trend", 0), lastd.get("btcok", 0),
+                      {1: "صعودی", -1: "نزولی", 0: "نامشخص"}.get(lastd.get("btc_dir", 0), "نامشخص")))
+        if send_report("🗓 مقایسه‌ی روزانه‌ی سه نسخه (معامله‌ی مجازی)\n\n" + status + "\n".join(rows_) +
+                       "\n\nمعامله‌های باز: A=%d B=%d C=%d" % (openv.get("A", 0), openv.get("B", 0), openv.get("C", 0))):
             state["sent"].append(skey)
             changed = True
 
@@ -501,18 +623,23 @@ def main():
         day["d"] = dkey
         day["n"] = 0
     for s in signals:
-        if s["key"] in state["sent"]:
-            continue
-        if sent >= MAX_SEND or day["n"] >= MAX_PER_DAY:
-            break
-        if send_bale(format_msg(s, now)):
-            state["sent"].append(s["key"])
-            state["trades"].append({"coin": s["coin"], "dir": s["dir"], "entry": s["entry"], "sl": s["sl"],
-                                    "tps": s["tps"], "ct": s["ct"], "opened": now.isoformat()})
+        for v in s.get("vs", ["A"]):
+            vk = "V%s-%s" % (v, s["key"])
+            if vk in state["sent"]:
+                continue
+            trade = {"coin": s["coin"], "dir": s["dir"], "entry": s["entry"], "sl": s["sl"],
+                     "tps": s["tps"], "ct": s["ct"], "opened": now.isoformat(), "v": v}
+            if v == "C":
+                if sent >= MAX_SEND or day["n"] >= MAX_PER_DAY:
+                    continue
+                if not send_bale(format_msg(s, now)):
+                    continue
+                sent += 1
+                day["n"] += 1
+                print("sent", s["key"])
+            state["sent"].append(vk)
+            state["trades"].append(trade)
             changed = True
-            sent += 1
-            day["n"] += 1
-            print("sent", s["key"])
     if changed:
         state["sent"] = state["sent"][-500:]
         state["closed"] = state.get("closed", [])[-300:]
