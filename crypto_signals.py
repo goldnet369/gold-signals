@@ -17,10 +17,10 @@ IMPULSE_ATR = 1.2
 SL_BUFFER_ATR = 0.25
 MAX_R_ATR = 4.0
 EMA_N = 50
-MAX_SEND = 5
+MAX_SEND = 3
 CONFIRM_BARS = 6
 WIDE_SL_ATR = 0.6
-MAX_PER_DAY = 20
+MAX_PER_DAY = 12
 UTC = timezone.utc
 
 
@@ -255,26 +255,55 @@ def h4_trend(c):
     return 1 if cl[-1] > ema else -1
 
 
-def check_pending(p, closed):
-    """Return ('wait'|'drop'|'go', candle). Confirmation = a closed candle after the touch candle
-    that closes beyond the zone in the signal direction."""
-    buy = p["dir"] == "BUY"
-    ct = datetime.fromisoformat(p["ct"])
-    after = [x for x in closed if x["t"] > ct][:CONFIRM_BARS]
-    for x in after:
-        if buy:
-            if x["c"] < p["lo"]:
-                return "drop", None
-            if x["c"] > p["hi"] and x["c"] > x["o"]:
-                return "go", x
-        else:
-            if x["c"] > p["hi"]:
-                return "drop", None
-            if x["c"] < p["lo"] and x["c"] < x["o"]:
-                return "go", x
-    if len(after) >= CONFIRM_BARS:
-        return "drop", None
-    return "wait", None
+def ema_series(vals, n):
+    if len(vals) < n:
+        return []
+    e = sum(vals[:n]) / n
+    k = 2 / (n + 1)
+    out = [e]
+    for p in vals[n:]:
+        e = p * k + e * (1 - k)
+        out.append(e)
+    return out
+
+
+def fast_trend(c):
+    """Faster H1 trend: price vs EMA50, EMA21 vs EMA50, EMA50 slope over the last 6 hours."""
+    b = {}
+    for x in c:
+        b.setdefault(x["t"].replace(minute=0, second=0), []).append(x)
+    hs = [b[k][-1]["c"] for k in sorted(b) if len(b[k]) == 4]
+    e50 = ema_series(hs, 50)
+    e21 = ema_series(hs, 21)
+    if len(e50) < 8:
+        return 0
+    p = hs[-1]
+    a50, a21 = e50[-1], e21[-1]
+    slope = a50 - e50[-7]
+    if p > a50 and a21 > a50 and slope > 0:
+        return 1
+    if p < a50 and a21 < a50 and slope < 0:
+        return -1
+    return 0
+
+
+def rejection_signal(z, a, cur, price):
+    """Signal on the zone-touch candle itself, only if it closed back out of the zone in signal direction."""
+    buy = z["dir"] == "BUY"
+    if buy and not (cur["c"] > z["hi"] and cur["c"] > cur["o"]):
+        return None
+    if (not buy) and not (cur["c"] < z["lo"] and cur["c"] < cur["o"]):
+        return None
+    if abs(cur["c"] - z["sl"]) > MAX_R_ATR * a:
+        return None
+    sg = final_signal({"coin": z["coin"], "dir": z["dir"], "key": z["key"], "lo": z["lo"],
+                       "hi": z["hi"], "atr": a}, cur)
+    if not sg:
+        return None
+    r = abs(sg["entry"] - sg["sl"])
+    if abs(price - sg["entry"]) > 0.5 * r:
+        return None
+    return sg
 
 
 def final_signal(p, x):
@@ -304,7 +333,7 @@ def format_msg(s, now):
         "🎯 TP2: %s\n"
         "🎯 TP3: %s\n\n"
         "📦 ناحیه Order Block: %s تا %s\n"
-        "✔️ تأییدشده: کندل بسته‌شده در جهت سیگنال\n"
+        "✔️ تأییدشده: کندل ناحیه در جهت سیگنال بسته شد\n"
         "⏰ ساعت تهران: %s\n\n"
     ) % ("🟢" if buy else "🔴", "خرید" if buy else "فروش", s["coin"],
          fmt(s["entry"]), fmt(s["sl"]), risk, fmt(s["tps"][0]), fmt(s["tps"][1]),
@@ -426,53 +455,34 @@ def main():
         changed = True
     state["trades"] = still
 
-    pend = state.setdefault("pending", [])
+    state.pop("pending", None)
     btc_cs = csmap.get("BTC")
-    btc_dir = h1_trend(btc_cs[:-1]) if btc_cs else 0
+    btc_dir = h1_trend(btc_cs[:-2]) if btc_cs and len(btc_cs) > 300 else 0
     signals = []
-    keep = []
-    for p in pend:
-        cs_ = csmap.get(p["coin"])
-        if not cs_:
-            keep.append(p)
-            continue
-        what, x = check_pending(p, cs_[:-1])
-        if what == "wait":
-            keep.append(p)
-        else:
-            state["sent"].append("P-" + p["key"])
-            if what == "go":
-                sg = final_signal(p, x)
-                if sg:
-                    signals.append(sg)
-    if len(keep) != len(pend):
-        changed = True
-    pend = keep
-    have = set(p["key"] for p in pend)
     for coin, name, cs in ok:
-        cur = cs[-1]
-        if now - cur["t"] > timedelta(minutes=30):
+        if len(cs) < 300:
+            continue
+        if now - cs[-1]["t"] > timedelta(minutes=30):
             print(coin, "stale from", name)
             continue
-        closed = cs[:-1]
-        a = calc_atr(closed)
-        trend = h1_trend(closed)
+        cur = cs[-2]
+        w = cs[:-2]
+        a = calc_atr(w)
+        trend = h1_trend(w)
         if trend == 0:
             continue
-        if h4_trend(closed) != trend:
+        if h4_trend(w) != trend or fast_trend(w) != trend:
             continue
         if coin != "BTC" and btc_dir != trend:
             continue
-        found = build_signals(coin, closed, cur, a, False) if trend == 1 else \
-            build_signals(coin, flip(closed), flip([cur])[0], a, True)
+        found = build_signals(coin, w, cur, a, False) if trend == 1 else \
+            build_signals(coin, flip(w), flip([cur])[0], a, True)
         for z in found:
-            if z["key"] in state["sent"] or ("P-" + z["key"]) in state["sent"] or z["key"] in have:
+            if z["key"] in state["sent"]:
                 continue
-            pend.append({"coin": coin, "dir": z["dir"], "key": z["key"], "lo": z["lo"], "hi": z["hi"],
-                         "atr": a, "ct": z["ct"]})
-            have.add(z["key"])
-            changed = True
-    state["pending"] = pend[-60:]
+            sg = rejection_signal(z, a, cur, cs[-1]["c"])
+            if sg:
+                signals.append(sg)
 
     tl = now + timedelta(hours=3, minutes=30)
     skey = "SUM-" + tl.date().isoformat()
