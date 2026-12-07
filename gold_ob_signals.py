@@ -19,6 +19,8 @@ WARN_BEFORE_MIN = 60
 NEWS_RANGE_ATR = 0.7
 NEWS_BODY_RATIO = 0.35
 NEWS_MAX_R_ATR = 6.0
+CONFIRM_BARS = 6
+WIDE_SL_ATR = 0.6
 
 TITLES_FA = [
     ("non-farm", "اشتغال غیرکشاورزی (NFP)"),
@@ -215,11 +217,61 @@ def build_signals(c, cur, a, flipped):
             "dir": "SELL" if flipped else "BUY",
             "key": ("S-" if flipped else "B-") + z["time"].isoformat(),
             "entry": entry, "sl": sl, "tps": tps, "lo": lo, "hi": hi,
+            "ct": cur["t"].isoformat(),
         })
     return res
 
 
-def news_signals(closed, cur, a, events, now):
+def h4_trend(c):
+    b = {}
+    for x in c:
+        b.setdefault((x["t"].date(), x["t"].hour // 4), []).append(x)
+    cl = [b[k][-1]["c"] for k in sorted(b) if len(b[k]) == 16]
+    if len(cl) < 25:
+        return 0
+    ema = sum(cl[:21]) / 21
+    kf = 2 / 22
+    for p in cl[21:]:
+        ema = p * kf + ema * (1 - kf)
+    return 1 if cl[-1] > ema else -1
+
+
+def check_pending(p, closed):
+    """wait / drop / go. Confirmation = closed candle after the touch candle that closes
+    beyond the zone in the signal direction."""
+    buy = p["dir"] == "BUY"
+    ct = datetime.fromisoformat(p["ct"])
+    after = [x for x in closed if x["t"] > ct][:CONFIRM_BARS]
+    for x in after:
+        if buy:
+            if x["c"] < p["lo"]:
+                return "drop", None
+            if x["c"] > p["hi"] and x["c"] > x["o"]:
+                return "go", x
+        else:
+            if x["c"] > p["hi"]:
+                return "drop", None
+            if x["c"] < p["lo"] and x["c"] < x["o"]:
+                return "go", x
+    if len(after) >= CONFIRM_BARS:
+        return "drop", None
+    return "wait", None
+
+
+def final_signal(p, x):
+    buy = p["dir"] == "BUY"
+    entry = x["c"]
+    sl = (p["lo"] - WIDE_SL_ATR * p["atr"]) if buy else (p["hi"] + WIDE_SL_ATR * p["atr"])
+    r = abs(entry - sl)
+    if r <= 0 or r > MAX_R_ATR * 1.3 * p["atr"]:
+        return None
+    sg = 1 if buy else -1
+    return {"dir": p["dir"], "key": p["key"], "entry": entry, "sl": sl,
+            "tps": [entry + sg * r * m for m in (1, 2, 3)], "lo": p["lo"], "hi": p["hi"],
+            "confirmed": True}
+
+
+def news_signals(closed, cur, a, events, now, trend=0):
     res = []
     for t, title in events:
         if not (t + timedelta(minutes=15) <= now <= t + timedelta(minutes=75)):
@@ -235,6 +287,8 @@ def news_signals(closed, cur, a, events, now):
             continue
         mid = (x["h"] + x["l"]) / 2
         buy = x["c"] > x["o"]
+        if (buy and trend != 1) or ((not buy) and trend != -1):
+            continue
         if buy and cur["c"] < mid or (not buy) and cur["c"] > mid:
             continue
         entry = cur["c"]
@@ -271,6 +325,8 @@ def format_msg(s, now):
         if s.get("news"):
             head = "⚡ %s سیگنال %s در زمان خبر - M15\n📰 خبر: %s\n\n" % (icon, word, s["news"])
         zone = "📦 ناحیه Order Block: %.2f تا %.2f\n" % (s["lo"], s["hi"])
+        if s.get("confirmed"):
+            zone += "✔️ تأییدشده: کندل بسته‌شده در جهت سیگنال\n"
         warn = "⚠️ قبل از ورود قیمت MT5 خودت رو چک کن. سیگنال تضمینی نیست، ریسک رو کم نگه دار."
         if s.get("news"):
             warn = "⚠️ الان زمان خبر مهمه و نوسان بالاست. حجم رو کم کن. سیگنال تضمینی نیست."
@@ -311,8 +367,12 @@ def news_notices(state, events, now):
     return out
 
 
+def utcnow():
+    return datetime.now(UTC)
+
+
 def main():
-    now = datetime.now(UTC)
+    now = utcnow()
     candles = fetch_candles()
     cur = candles[-1]
     if os.environ.get("TEST_MODE") == "1":
@@ -338,15 +398,41 @@ def main():
             print("notice sent", k)
 
     nw = active_news(events, now)
+    h4 = h4_trend(closed)
+    ok_trend = trend != 0 and h4 == trend
+    print("h4trend %d aligned %s" % (h4, ok_trend))
+
+    pend = state.setdefault("pending", [])
     signals = []
-    if trend == 1:
-        signals = build_signals(closed, cur, a, False)
-    elif trend == -1:
-        signals = build_signals(flip(closed), flip([cur])[0], a, True)
-    if nw:
-        for s in signals:
-            s["news"] = nw
-    signals += news_signals(closed, cur, a, events, now)
+    keep = []
+    for p in pend:
+        what, x = check_pending(p, closed)
+        if what == "wait":
+            keep.append(p)
+        else:
+            state["sent"].append("P-" + p["key"])
+            if what == "go" and ok_trend and ((p["dir"] == "BUY") == (trend == 1)):
+                sg = final_signal(p, x)
+                if sg:
+                    if nw:
+                        sg["news"] = nw
+                    signals.append(sg)
+    if len(keep) != len(pend):
+        changed = True
+    pend = keep
+    if ok_trend:
+        found = build_signals(closed, cur, a, False) if trend == 1 else \
+            build_signals(flip(closed), flip([cur])[0], a, True)
+        have = set(p["key"] for p in pend)
+        for z in found:
+            if z["key"] in state["sent"] or ("P-" + z["key"]) in state["sent"] or z["key"] in have:
+                continue
+            pend.append({"dir": z["dir"], "key": z["key"], "lo": z["lo"], "hi": z["hi"],
+                         "atr": a, "ct": z["ct"]})
+            changed = True
+    state["pending"] = pend[-20:]
+    if ok_trend:
+        signals += news_signals(closed, cur, a, events, now, trend)
 
     for s in signals:
         if s["key"] in state["sent"]:
