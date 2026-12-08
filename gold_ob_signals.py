@@ -78,6 +78,21 @@ def send_bale(text):
     return bool(r.get("ok"))
 
 
+def send_news(text):
+    tok = os.environ.get("NEWS_BALE_TOKEN")
+    chat = os.environ.get("NEWS_CHAT_ID")
+    if not tok or not chat:
+        return send_bale(text)
+    url = "https://tapi.bale.ai/bot%s/sendMessage" % tok
+    try:
+        r = http_json(url, {"chat_id": chat, "text": text})
+        print("news resp:", str(r)[:150])
+        return bool(r.get("ok"))
+    except Exception as e:
+        print("news send failed:", str(e)[:100])
+        return False
+
+
 def fetch_calendar():
     req = urllib.request.Request(CAL_URL, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=30) as r:
@@ -378,6 +393,8 @@ def main():
     if os.environ.get("TEST_MODE") == "1":
         ok = send_bale("✅ تست ربات سیگنال طلا\nقیمت فعلی XAUUSD: %.2f" % cur["c"])
         print("test sent:", ok)
+        ok2 = send_news("✅ تست: سیگنال‌های خبری طلا از این به بعد در این کانال می‌آید.")
+        print("news test sent:", ok2)
         return
     if now - cur["t"] > timedelta(minutes=30):
         print("market closed or stale data")
@@ -437,7 +454,8 @@ def main():
     for s in signals:
         if s["key"] in state["sent"]:
             continue
-        if send_bale(format_msg(s, now)):
+        is_news = bool(s.get("news")) or s.get("kind") == "momentum"
+        if (send_news if is_news else send_bale)(format_msg(s, now)):
             state["sent"].append(s["key"])
             changed = True
             print("sent", s["key"])
