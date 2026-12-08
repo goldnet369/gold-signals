@@ -20,6 +20,8 @@ jobs:
         env:
           BALE_TOKEN: ${{ secrets.BALE_TOKEN }}
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+          NEWS_BALE_TOKEN: ${{ secrets.NEWS_BALE_TOKEN }}
+          NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
           TWELVE_KEY: ${{ secrets.TWELVE_KEY }}
       - name: Save state
         run: |
