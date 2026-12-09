@@ -13,6 +13,7 @@ HOLD_BARS = 150
 FEE = {"crypto": 0.0008, "gold": 0.0003}
 GIVE_UP_MIN = 40
 MIN_MOVE_ATR = 1.0
+MIN_NAMES = {"crypto": 2, "gold": 1}
 
 CRYPTO_SET = [("سوپرترند", b7.s_super), ("پولبک RSI", b7.s_rsipb), ("کلتنر", b7.s_keltner),
               ("دانچیان ۵۵", b7.s_don55), ("دانچیان ۲۰", b7.s_don20), ("پولبک EMA21", b7.s_ema21pb)]
@@ -164,7 +165,8 @@ def tehran(now):
 
 def signal_msg(kind, sym, d, names, entry, sl, risk, now):
     buy = d == 1
-    strong = len(names) >= 2
+    stars = "⭐" * min(3, len(names))
+    qual = {1: "معمولی", 2: "خوب", 3: "قوی"}[min(3, len(names))]
     pct = risk / entry * 100
     t = ("📈 سیگنال روندی | %s %s %s (۴ ساعته)\n"
          "کیفیت: %s (%d استراتژی هم‌نظر: %s)\n\n"
@@ -174,7 +176,7 @@ def signal_msg(kind, sym, d, names, entry, sl, risk, now):
          "هر ۴ ساعت ربات «حد ضرر جدید» می‌فرستد؛ همان را جابه‌جا کن.\n\n"
          "⏰ ساعت تهران: %s\n") % (
         "🟢" if buy else "🔴", "خرید" if buy else "فروش", label(kind, sym),
-        "⭐⭐⭐ قوی" if strong else "⭐ معمولی", len(names), "، ".join(names),
+        "%s %s" % (stars, qual), len(names), "، ".join(names),
         fp(kind, entry), fp(kind, sl), pct, tehran(now))
     if kind == "crypto":
         lev = max(1, min(10, int(20 / max(pct, 0.05))))
@@ -238,6 +240,8 @@ def process(state, kind, sym, rows, now):
     if not sg:
         return True
     d, names = sg
+    if len(names) < MIN_NAMES[kind]:
+        return True
     i = len(rows) - 1
     sid = "%s:%s:%s" % (kind, sym, rows[i]["t"].isoformat())
     if sid in state["sent"]:
