@@ -358,7 +358,6 @@ def btc_regime(h1, t):
         tr = 0
     return adx_last(bars), tr
 
-
 def rejection_signal(z, a, cur, price):
     """Signal on the zone-touch candle itself, only if it closed back out of the zone in signal direction."""
     buy = z["dir"] == "BUY"
@@ -414,4 +413,249 @@ def format_msg(s, now):
         text += "ℹ️ این طلای دیجیتاله و قیمتش با XAUUSD متاتریدر چند دلار فرق داره.\n"
     lev = max(1, min(10, int(20 / max(risk, 0.05))))
     text += "⚙️ اهرم پیشنهادی: %dx (ایزوله / Isolated)\n" % lev
-    text += "💥 اگر حد ضرر بخوره، حدود %d٪ از مارجین همین معامله از دست می‌ره.\n\n" % round(ris
+    text += "💥 اگر حد ضرر بخوره، حدود %d٪ از مارجین همین معامله از دست می‌ره.\n\n" % round(risk * lev)
+    text += "⚠️ بازار کریپتو پرنوسانه. با حجم کم وارد شو و قیمت لحظه‌ای رو چک کن. سیگنال تضمینی نیست."
+    return text
+
+
+TRADE_EXPIRE_H = 48
+
+
+def update_trade(t, cs, now):
+    """Replay candles after entry. Position = 3 equal parts exiting at TP1/TP2/TP3, shared SL.
+    If SL and a TP are hit in the same candle, SL is assumed first (conservative)."""
+    buy = t["dir"] == "BUY"
+    ct = datetime.fromisoformat(t["ct"])
+    hits = 0
+    for x in cs:
+        if x["t"] <= ct:
+            continue
+        sl_hit = x["l"] <= t["sl"] if buy else x["h"] >= t["sl"]
+        if sl_hit:
+            return {"done": True, "hits": hits, "r": (sum(range(1, hits + 1)) - (3 - hits)) / 3.0, "why": "SL"}
+        while hits < 3:
+            tp = t["tps"][hits]
+            if (buy and x["h"] >= tp) or ((not buy) and x["l"] <= tp):
+                hits += 1
+            else:
+                break
+        if hits == 3:
+            return {"done": True, "hits": 3, "r": 2.0, "why": "TP3"}
+    if now - datetime.fromisoformat(t["opened"]) > timedelta(hours=TRADE_EXPIRE_H):
+        r_unit = abs(t["entry"] - t["sl"])
+        px = cs[-1]["c"]
+        cur_r = ((px - t["entry"]) if buy else (t["entry"] - px)) / r_unit
+        rest = 3 - hits
+        total = (sum(range(1, hits + 1)) + rest * max(-1.0, cur_r)) / 3.0
+        return {"done": True, "hits": hits, "r": total, "why": "EXP"}
+    return {"done": False, "hits": hits}
+
+
+def stats_block(closed):
+    n = len(closed)
+    w = sum(1 for c in closed if c.get("hits", 0) >= 1)
+    t1 = sum(1 for c in closed if c.get("hits", 0) >= 1)
+    t2 = sum(1 for c in closed if c.get("hits", 0) >= 2)
+    t3 = sum(1 for c in closed if c.get("hits", 0) >= 3)
+    return ("📊 آمار کل: %d معامله | سود %d | ضرر %d\n"
+            "🎯 TP1: %d بار | TP2: %d بار | TP3: %d بار") % (n, w, n - w, t1, t2, t3)
+
+
+def result_msg(t, res, closed):
+    buy = t["dir"] == "BUY"
+    h = res["hits"]
+    win = h >= 1
+    lines = ["%s %s/USDT (%s) | %s" % ("✅" if win else "❌", t["coin"], "خرید" if buy else "فروش", "سود" if win else "ضرر")]
+    for i in (1, 2, 3):
+        lines.append("🎯 TP%d: %s" % (i, "خورد ✅" if h >= i else "نخورد ❌"))
+    if res["why"] == "EXP":
+        lines.append("⏳ بعد از ۴۸ ساعت بسته شد")
+    return "\n".join(lines) + "\n\n" + stats_block(closed) + "\n(معامله‌ی مجازی)"
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {"sent": []}
+
+
+def main():
+    now = utcnow()
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        results = list(ex.map(fetch_coin, COINS))
+    ok = [(c, n, cs) for c, n, cs in results if cs]
+    failed = [c for c, n, cs in results if not cs]
+    used = sorted(set(n for _, n, _ in ok))
+    print("coins ok: %d, failed: %s, sources: %s, errors: %s" % (len(ok), failed, used, errors))
+
+    state = load_state()
+    state.setdefault("sent", [])
+    if state.get("reset") != RESET_ID:
+        state["closed"] = []
+        state["stats"] = {"n": 0, "wins": 0, "r": 0.0}
+        state["trades"] = []
+        state["reset"] = RESET_ID
+    changed = False
+    if not state.get("init"):
+        if send_bale("✅ ربات سیگنال کریپتو فعال شد.\n%d ارز از %d ارز خونده شد.\nمنبع داده: %s%s" % (
+                len(ok), len(COINS), ", ".join(used) or "نامشخص",
+                ("\nارزهای ناموفق: " + ", ".join(failed)) if failed else "")):
+            state["init"] = True
+            changed = True
+
+    st = state.setdefault("stats", {"n": 0, "wins": 0, "r": 0.0})
+    state.setdefault("trades", [])
+    state.setdefault("closed", [])
+    csmap = {c: cs for c, n, cs in ok}
+    still = []
+    for t in state["trades"]:
+        cs = csmap.get(t["coin"])
+        if not cs:
+            if t["coin"] in COINS:
+                still.append(t)
+            changed = True
+            continue
+        res = update_trade(t, cs, now)
+        if not res["done"]:
+            still.append(t)
+            continue
+        st["n"] += 1
+        st["wins"] += 1 if res["r"] > 0 else 0
+        st["r"] = round(st["r"] + res["r"], 4)
+        v = t.get("v", "L")
+        state["closed"].append({"coin": t["coin"], "dir": t["dir"], "opened": t["opened"], "v": v,
+                                "r": round(res["r"], 3), "why": res["why"], "hits": res["hits"]})
+        if v == CHANNEL_V:
+            send_report(result_msg(t, res, [c for c in state["closed"] if c.get("v") == CHANNEL_V]))
+        print("closed", t["coin"], res)
+        changed = True
+    if len(still) != len(state["trades"]):
+        changed = True
+    state["trades"] = still
+
+    state.pop("pending", None)
+    btc_cs = csmap.get("BTC")
+    btc_dir = h1_trend(btc_cs[:-2]) if btc_cs and len(btc_cs) > 300 else 0
+    signals = []
+    dg = {"coins": 0, "trend": 0, "btcok": 0, "zones": 0, "rej": 0, "btc_dir": btc_dir}
+    diag = state.setdefault("diag", {"d": "", "z": [], "r": []})
+    regime = None
+    btc_h1 = fetch_btc_h1()
+    if btc_h1 and btc_cs and len(btc_cs) > 2:
+        regime = btc_regime(btc_h1, btc_cs[-2]["t"])
+        print("btc regime adx=%s trend=%s" % (regime[0], regime[1]))
+    for coin, name, cs in ok:
+        if len(cs) < 300:
+            continue
+        if now - cs[-1]["t"] > timedelta(minutes=30):
+            print(coin, "stale from", name)
+            continue
+        cur = cs[-2]
+        w = cs[:-2]
+        a = calc_atr(w)
+        dg["coins"] += 1
+        trend = h1_trend(w)
+        if trend == 0:
+            continue
+        if h4_trend(w) != trend or fast_trend(w) != trend:
+            continue
+        dg["trend"] += 1
+        if coin != "BTC" and coin not in DIGITAL_GOLD and btc_dir != trend:
+            continue
+        dg["btcok"] += 1
+        found = build_signals(coin, w, cur, a, False) if trend == 1 else \
+            build_signals(coin, flip(w), flip([cur])[0], a, True)
+        for z in found:
+            if z["key"] not in diag["z"]:
+                diag["z"].append(z["key"])
+            if z["key"] in state["sent"]:
+                continue
+            sg = rejection_signal(z, a, cur, cs[-1]["c"])
+            if sg:
+                if z["key"] not in diag["r"]:
+                    diag["r"].append(z["key"])
+                dv = 1 if sg["dir"] == "BUY" else -1
+                adx_v, btr = regime if regime else (None, 0)
+                vs = ["A"]
+                if coin in DIGITAL_GOLD:
+                    vs.append("B")
+                elif btr == dv:
+                    vs.append("B")
+                    if adx_v is not None and adx_v >= 25:
+                        vs.append("C")
+                sg["vs"] = vs
+                signals.append(sg)
+
+    tl = now + timedelta(hours=3, minutes=30)
+    if diag.get("d") != tl.date().isoformat():
+        diag["d"] = tl.date().isoformat()
+        diag["z"] = []
+        diag["r"] = []
+    diag["last"] = dg
+    diag["z"] = diag["z"][-300:]
+    diag["r"] = diag["r"][-300:]
+    changed = True
+    print("diag:", dg, "zones today:", len(diag["z"]), "rejection ok today:", len(diag["r"]))
+    skey = "SUM2-" + tl.date().isoformat()
+    if tl.hour >= 21 and skey not in state["sent"]:
+        rows_ = []
+        for v, nm in (("A", "A فعلی"), ("B", "B + روند بیت‌کوین (سیگنال‌های کانال)"), ("C", "C + روند و قدرت بیت‌کوین")):
+            cl = [c for c in state["closed"] if c.get("v") == v]
+            if not cl:
+                rows_.append("%s: هنوز معامله‌ای بسته نشده" % nm)
+                continue
+            w = sum(1 for c in cl if c.get("hits", 0) >= 1)
+            tot = sum(c.get("r", 0) for c in cl)
+            rows_.append("%s\n   %d معامله | سود %d | ضرر %d | مجموع %+.1f واحد ریسک" % (nm, len(cl), w, len(cl) - w, tot))
+        openv = {}
+        for t in state["trades"]:
+            openv[t.get("v", "L")] = openv.get(t.get("v", "L"), 0) + 1
+        lastd = diag.get("last", {})
+        status = ("🔎 وضعیت ربات امروز: ناحیه‌ی لمس‌شده: %d | کندل برگشتی تأییدکننده: %d\n"
+                  "آخرین بررسی: %d ارز خوانده شد، %d ارز هم‌جهت با روند ۱ساعته/۴ساعته، %d ارز هم‌جهت با بیت‌کوین (روند بیت‌کوین: %s)\n\n" % (
+                      len(diag["z"]), len(diag["r"]), lastd.get("coins", 0), lastd.get("trend", 0), lastd.get("btcok", 0),
+                      {1: "صعودی", -1: "نزولی", 0: "نامشخص"}.get(lastd.get("btc_dir", 0), "نامشخص")))
+        if send_report("🗓 مقایسه‌ی روزانه‌ی سه نسخه (معامله‌ی مجازی)\n\n" + status + "\n".join(rows_) +
+                       "\n\nمعامله‌های باز: A=%d B=%d C=%d" % (openv.get("A", 0), openv.get("B", 0), openv.get("C", 0))):
+            state["sent"].append(skey)
+            changed = True
+
+    sent = 0
+    dkey = tl.date().isoformat()
+    day = state.setdefault("day", {"d": dkey, "n": 0})
+    if day.get("d") != dkey:
+        day["d"] = dkey
+        day["n"] = 0
+    for s in signals:
+        for v in s.get("vs", ["A"]):
+            vk = "V%s-%s" % (v, s["key"])
+            if vk in state["sent"]:
+                continue
+            trade = {"coin": s["coin"], "dir": s["dir"], "entry": s["entry"], "sl": s["sl"],
+                     "tps": s["tps"], "ct": s["ct"], "opened": now.isoformat(), "v": v}
+            if v == CHANNEL_V:
+                if sent >= MAX_SEND or day["n"] >= MAX_PER_DAY:
+                    continue
+                if not send_bale(format_msg(s, now)):
+                    continue
+                sent += 1
+                day["n"] += 1
+                print("sent", s["key"])
+            state["sent"].append(vk)
+            state["trades"].append(trade)
+            changed = True
+    if changed:
+        state["sent"] = state["sent"][-500:]
+        state["closed"] = state.get("closed", [])[-300:]
+        with open(STATE_FILE, "w") as f:
+            json.dump(state, f)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        print("ERROR:", type(e).__name__, str(e)[:200])
+        raise SystemExit(1)
