@@ -2,13 +2,9 @@ import os, json, time, urllib.request, urllib.error
 from datetime import datetime, timezone, timedelta
 from concurrent.futures import ThreadPoolExecutor
 
-COINS = [
-    "BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "ADA", "AVAX", "LINK", "TON",
-    "TRX", "DOT", "LTC", "BCH", "NEAR", "APT", "ARB", "OP", "ATOM", "UNI",
-    "SUI", "INJ", "FIL", "ETC", "XLM", "HBAR", "AAVE", "PEPE", "SHIB",
-    "PAXG", "XAUT",
-]
+COINS = ["BTC", "ETH", "SOL", "XAUT"]
 DIGITAL_GOLD = {"PAXG", "XAUT"}
+CHANNEL_V = "B"
 STATE_FILE = "crypto_state.json"
 SWING_N = 2
 MAX_AGE = 192
@@ -512,7 +508,9 @@ def main():
     for t in state["trades"]:
         cs = csmap.get(t["coin"])
         if not cs:
-            still.append(t)
+            if t["coin"] in COINS:
+                still.append(t)
+            changed = True
             continue
         res = update_trade(t, cs, now)
         if not res["done"]:
@@ -524,8 +522,8 @@ def main():
         v = t.get("v", "L")
         state["closed"].append({"coin": t["coin"], "dir": t["dir"], "opened": t["opened"], "v": v,
                                 "r": round(res["r"], 3), "why": res["why"], "hits": res["hits"]})
-        if v == "C":
-            send_report(result_msg(t, res, [c for c in state["closed"] if c.get("v") == "C"]))
+        if v == CHANNEL_V:
+            send_report(result_msg(t, res, [c for c in state["closed"] if c.get("v") == CHANNEL_V]))
         print("closed", t["coin"], res)
         changed = True
     if len(still) != len(state["trades"]):
@@ -559,7 +557,7 @@ def main():
         if h4_trend(w) != trend or fast_trend(w) != trend:
             continue
         dg["trend"] += 1
-        if coin != "BTC" and btc_dir != trend:
+        if coin != "BTC" and coin not in DIGITAL_GOLD and btc_dir != trend:
             continue
         dg["btcok"] += 1
         found = build_signals(coin, w, cur, a, False) if trend == 1 else \
@@ -576,7 +574,9 @@ def main():
                 dv = 1 if sg["dir"] == "BUY" else -1
                 adx_v, btr = regime if regime else (None, 0)
                 vs = ["A"]
-                if btr == dv:
+                if coin in DIGITAL_GOLD:
+                    vs.append("B")
+                elif btr == dv:
                     vs.append("B")
                     if adx_v is not None and adx_v >= 25:
                         vs.append("C")
@@ -596,7 +596,7 @@ def main():
     skey = "SUM2-" + tl.date().isoformat()
     if tl.hour >= 21 and skey not in state["sent"]:
         rows_ = []
-        for v, nm in (("A", "A فعلی"), ("B", "B + روند بیت‌کوین"), ("C", "C + روند و قدرت بیت‌کوین (سیگنال‌های کانال)")):
+        for v, nm in (("A", "A فعلی"), ("B", "B + روند بیت‌کوین (سیگنال‌های کانال)"), ("C", "C + روند و قدرت بیت‌کوین")):
             cl = [c for c in state["closed"] if c.get("v") == v]
             if not cl:
                 rows_.append("%s: هنوز معامله‌ای بسته نشده" % nm)
@@ -630,7 +630,7 @@ def main():
                 continue
             trade = {"coin": s["coin"], "dir": s["dir"], "entry": s["entry"], "sl": s["sl"],
                      "tps": s["tps"], "ct": s["ct"], "opened": now.isoformat(), "v": v}
-            if v == "C":
+            if v == CHANNEL_V:
                 if sent >= MAX_SEND or day["n"] >= MAX_PER_DAY:
                     continue
                 if not send_bale(format_msg(s, now)):
