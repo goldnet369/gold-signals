@@ -23,12 +23,20 @@ jobs:
           NEWS_BALE_TOKEN: ${{ secrets.NEWS_BALE_TOKEN }}
           NEWS_CHAT_ID: ${{ secrets.NEWS_CHAT_ID }}
           TWELVE_KEY: ${{ secrets.TWELVE_KEY }}
+      - name: Night signal
+        continue-on-error: true
+        run: python gold_night.py
+        env:
+          BALE_TOKEN: ${{ secrets.BALE_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+          TWELVE_KEY: ${{ secrets.TWELVE_KEY }}
       - name: Save state
         run: |
           git config user.name "gold-bot"
           git config user.email "gold-bot@users.noreply.github.com"
-          if [ -n "$(git status --porcelain gold_state.json 2>/dev/null)" ]; then
+          if [ -n "$(git status --porcelain gold_state.json gold_night_state.json 2>/dev/null)" ]; then
             git add gold_state.json
+            git add gold_night_state.json 2>/dev/null || true
             git commit -m "update state"
             git pull --rebase -q
             git push -q
