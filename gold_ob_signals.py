@@ -250,7 +250,6 @@ def h4_trend(c):
         ema = p * kf + ema * (1 - kf)
     return 1 if cl[-1] > ema else -1
 
-
 def check_pending(p, closed):
     """wait / drop / go. Confirmation = closed candle after the touch candle that closes
     beyond the zone in the signal direction."""
@@ -367,18 +366,29 @@ def news_notices(state, events, now):
         todays = [(t, n) for t, n in events if (t + timedelta(hours=3, minutes=30)).date() == today and t > now]
         if todays:
             lines = ["📅 خبرهای مهم امروز (تأثیرگذار روی طلا):", ""]
+            seen = set()
             for t, n in todays:
-                lines.append("• ساعت %s تهران: %s" % (tehran_hm(t), title_fa(n)))
+                row = "• ساعت %s تهران: %s" % (tehran_hm(t), title_fa(n))
+                if row in seen:
+                    continue
+                seen.add(row)
+                lines.append(row)
             lines += ["", "⚠️ نزدیک این ساعت‌ها نوسان بالاست. سیگنال‌های اون بازه با برچسب ⚡ خبری می‌آد."]
             out.append((dkey, "\n".join(lines)))
         else:
             state["sent"].append(dkey)
+    groups = {}
     for t, n in events:
+        names = groups.setdefault(t, [])
+        fa = title_fa(n)
+        if fa not in names:
+            names.append(fa)
+    for t in sorted(groups):
         k = "N-" + t.isoformat()
         d = t - now
         if timedelta(0) < d <= timedelta(minutes=WARN_BEFORE_MIN) and k not in state["sent"]:
             out.append((k, "⏳ تا %d دقیقه‌ی دیگه خبر مهم: %s\nساعت %s تهران.\nحرکت شدید ممکنه؛ احتیاط کن." % (
-                max(1, int(d.total_seconds() // 60)), title_fa(n), tehran_hm(t))))
+                max(1, int(d.total_seconds() // 60)), " + ".join(groups[t]), tehran_hm(t))))
     return out
 
 
@@ -393,8 +403,6 @@ def main():
     if os.environ.get("TEST_MODE") == "1":
         ok = send_bale("✅ تست ربات سیگنال طلا\nقیمت فعلی XAUUSD: %.2f" % cur["c"])
         print("test sent:", ok)
-        ok2 = send_news("✅ تست: سیگنال‌های خبری طلا از این به بعد در این کانال می‌آید.")
-        print("news test sent:", ok2)
         return
     if now - cur["t"] > timedelta(minutes=30):
         print("market closed or stale data")
