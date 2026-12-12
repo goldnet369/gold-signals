@@ -21,12 +21,19 @@ jobs:
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
           REPORT_BALE_TOKEN: ${{ secrets.REPORT_BALE_TOKEN }}
         run: python crypto_signals.py
+      - name: Gold Plus
+        continue-on-error: true
+        env:
+          BALE_TOKEN: ${{ secrets.CRYPTO_BALE_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+        run: python goldplus_signals.py
       - name: Save state
         run: |
-          if [ -n "$(git status --porcelain crypto_state.json)" ]; then
+          if [ -n "$(git status --porcelain crypto_state.json goldplus_state.json)" ]; then
             git config user.name "bot"
             git config user.email "bot@users.noreply.github.com"
             git add crypto_state.json
+            git add goldplus_state.json 2>/dev/null || true
             git commit -m "state"
             for i in 1 2 3; do
               git pull --rebase && git push && break
