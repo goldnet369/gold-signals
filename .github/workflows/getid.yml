@@ -1,0 +1,72 @@
+name: getid
+on:
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Find chat id
+        env:
+          GP31_BALE_TOKEN: ${{ secrets.GP31_BALE_TOKEN }}
+          REPORT_BALE_TOKEN: ${{ secrets.REPORT_BALE_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+        run: |
+          python3 - <<'PY'
+          import os, json, urllib.request
+
+          TOK = os.environ.get("GP31_BALE_TOKEN", "")
+          RT = os.environ.get("REPORT_BALE_TOKEN", "")
+          RC = os.environ.get("REPORT_CHAT_ID") or os.environ.get("BALE_CHAT_ID", "")
+
+
+          def call(token, method, data=None):
+              url = "https://tapi.bale.ai/bot%s/%s" % (token, method)
+              req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None,
+                                           headers={"Content-Type": "application/json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.loads(r.read().decode())
+
+
+          def report(text):
+              try:
+                  call(RT, "sendMessage", {"chat_id": RC, "text": text})
+              except Exception as e:
+                  print("report failed", str(e)[:80])
+
+
+          def main():
+              if not TOK:
+                  report("⚠️ راز GP31_BALE_TOKEN پیدا نشد.")
+                  return
+              try:
+                  me = call(TOK, "getMe")
+              except Exception as e:
+                  report("❌ توکن ربات گلد پلاس درست نیست (%s). در BotFather توکن را دوباره بگیر و راز GP31_BALE_TOKEN را عوض کن." % str(e)[:60])
+                  return
+              name = (me.get("result") or {}).get("first_name", "?")
+              try:
+                  up = call(TOK, "getUpdates").get("result", [])
+              except Exception as e:
+                  report("✅ توکن درست است (ربات: %s) ولی getUpdates خطا داد: %s" % (name, str(e)[:60]))
+                  return
+              seen = {}
+              for u in up:
+                  for k in ("channel_post", "message", "edited_channel_post", "my_chat_member"):
+                      m = u.get(k)
+                      if m and m.get("chat"):
+                          c = m["chat"]
+                          seen[c.get("id")] = "%s | %s" % (c.get("type", "?"), c.get("title") or c.get("username") or c.get("first_name") or "")
+              if not seen:
+                  report("✅ توکن درست است (ربات: %s) ولی هنوز هیچ پیامی ندیده. ربات را مدیر کانال کن، یک پیام «تست» در کانال بفرست و دوباره اجرا کن." % name)
+                  return
+              lines = ["✅ توکن درست است (ربات: %s). شناسه‌های پیدا شده:" % name, ""]
+              for cid, info in seen.items():
+                  lines.append("%s  ←  %s" % (cid, info))
+              lines += ["", "شناسه‌ی کانال گلد پلاس را در راز GP31_CHAT_ID بگذار."]
+              report("\n".join(lines))
+              print("found", len(seen))
+
+
+          main()
+          PY
