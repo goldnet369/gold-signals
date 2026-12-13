@@ -12,7 +12,8 @@ SRC_STATE = "goldplus1_state.json"
 STATE_FILE = "toobit_state.json"
 CORE = ["BTC", "ETH", "SOL", "XAUT"]
 MARGIN = 3.0
-LEVERAGE = 3
+MAX_LEV = 10
+RISK_PCT_OF_MARGIN = 20
 MAX_OPEN = 3
 STALE_MIN = 70
 STOP_FRAC = 0.70
@@ -117,7 +118,9 @@ def open_trade(state, coin, pos, info, now):
         say("⚠️ ربات خودکار: قرارداد %s پیدا نشد." % sym(coin))
         return
     px = price_of(coin, pos["entry"])
-    qty = (Decimal(str(MARGIN * LEVERAGE / px)) / lt[1]).to_integral_value(rounding=ROUND_DOWN) * lt[1]
+    pct = pos["risk"] / pos["entry"] * 100
+    lev = max(1, min(MAX_LEV, int(RISK_PCT_OF_MARGIN / max(pct, 0.05))))
+    qty = (Decimal(str(MARGIN * lev / px)) / lt[1]).to_integral_value(rounding=ROUND_DOWN) * lt[1]
     if qty < lt[0]:
         say("⚠️ ربات خودکار: مقدار %s کمتر از حداقل %s است؛ %s رد شد." % (qty, lt[0], coin))
         state["skipped"].append(coin + ":" + pos["t"])
@@ -128,12 +131,12 @@ def open_trade(state, coin, pos, info, now):
              "stopLoss": ("%.8g" % sl), "slTriggerBy": "market_price", "slOrderType": "MARKET"}
     head = "🤖 ربات خودکار | %s %s" % ("خرید" if d == 1 else "فروش", coin)
     if not LIVE:
-        say("%s\n🧪 حالت آزمایشی (سفارش ثبت نشد)\nمقدار: %s | اهرم %dx ایزوله | حاشیه %.1f دلار\nقیمت: %.6g | حد ضرر: %.6g" % (
-            head, qty, LEVERAGE, MARGIN, px, sl))
+        say("%s\n🧪 حالت آزمایشی (سفارش ثبت نشد)\nمقدار: %s | اهرم %dx ایزوله | حاشیه %.1f دلار\nقیمت: %.6g | حد ضرر: %.6g (%.1f٪ فاصله)" % (
+            head, qty, lev, MARGIN, px, sl, pct))
         state["open"][coin] = {"d": d, "qty": str(qty), "sl": sl, "t": pos["t"], "dry": True}
         return
     call("/api/v1/futures/marginType", {"symbol": sym(coin), "marginType": "ISOLATED"}, signed=True, method="POST")
-    st, r = call("/api/v1/futures/leverage", {"symbol": sym(coin), "leverage": LEVERAGE}, signed=True, method="POST")
+    st, r = call("/api/v1/futures/leverage", {"symbol": sym(coin), "leverage": lev}, signed=True, method="POST")
     if st != 200:
         say("%s\n❌ تنظیم اهرم ناموفق: %s %s" % (head, st, str(r)[:200]))
         return
@@ -144,7 +147,7 @@ def open_trade(state, coin, pos, info, now):
         return
     state["open"][coin] = {"d": d, "qty": str(qty), "sl": sl, "t": pos["t"], "dry": False}
     say("%s\n✅ سفارش ثبت شد\nمقدار: %s | اهرم %dx ایزوله | حاشیه %.1f دلار\nحد ضرر روی صرافی: %.6g\n%s" % (
-        head, qty, LEVERAGE, MARGIN, sl, str(r)[:150]))
+        head, qty, lev, MARGIN, sl, str(r)[:150]))
 
 
 def sync_sl(state, coin, pos):
@@ -201,8 +204,8 @@ def main(now=None):
         return
     pos_all = {norm(k): v for k, v in pos_all.items() if norm(k) in CORE}
     if not state["announced"]:
-        say("🤖 ربات خودکار توبیت فعال شد.\nحالت: %s\nفقط BTC، ETH، SOL و XAUT | اهرم %dx ایزوله | حاشیه هر معامله %.0f دلار | حداکثر %d معامله" % (
-            "واقعی" if LIVE else "آزمایشی (سفارشی ثبت نمی‌شود)", LEVERAGE, MARGIN, MAX_OPEN))
+        say("🤖 ربات خودکار توبیت فعال شد.\nحالت: %s\nفقط BTC، ETH، SOL و XAUT | اهرم خودکار تا %dx ایزوله | حاشیه هر معامله %.0f دلار | حداکثر %d معامله" % (
+            "واقعی" if LIVE else "آزمایشی (سفارشی ثبت نمی‌شود)", MAX_LEV, MARGIN, MAX_OPEN))
         state["announced"] = True
     bal = balance()
     if bal and state["start"] is None:
