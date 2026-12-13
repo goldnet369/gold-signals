@@ -9,6 +9,10 @@ def j(x, n=380):
     return (json.dumps(x, ensure_ascii=False) if not isinstance(x, str) else x)[:n]
 
 
+def cid(tag):
+    return "gp1%s%d" % (tag, int(time.time() * 1000))
+
+
 def main():
     if os.environ.get("CONFIRM") != "yes":
         t.say("⚠️ آزمایش واقعی توبیت اجرا نشد: تأیید «yes» داده نشده.")
@@ -34,6 +38,7 @@ def main():
     opened = False
     try:
         st, r = t.call("/api/v1/futures/order", {"symbol": S, "side": "BUY_OPEN", "type": "MARKET", "quantity": QTY,
+                                                  "newClientOrderId": cid("o"),
                                                   "stopLoss": "%.8g" % sl, "slTriggerBy": "market_price",
                                                   "slOrderType": "MARKET"}, signed=True, method="POST")
         A.append("۴) باز کردن خرید با حد ضرر %s: %s %s" % (sl, st, j(r, 300)))
@@ -56,7 +61,8 @@ def main():
     finally:
         if opened:
             st, r = t.call("/api/v1/futures/order", {"symbol": S, "side": "SELL_CLOSE", "type": "MARKET",
-                                                      "quantity": QTY}, signed=True, method="POST")
+                                                      "quantity": QTY, "newClientOrderId": cid("c")},
+                           signed=True, method="POST")
             B.append("۱۰) بستن پوزیشن: %s %s" % (st, j(r, 300)))
             time.sleep(3)
             st, r = t.call("/api/v1/futures/positions", {"side": "LONG"}, signed=True)
