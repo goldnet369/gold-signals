@@ -1,0 +1,19 @@
+name: toobit-test
+on:
+  workflow_dispatch:
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run
+        env:
+          TOOBIT_API_KEY: ${{ secrets.TOOBIT_API_KEY }}
+          TOOBIT_API_SECRET: ${{ secrets.TOOBIT_API_SECRET }}
+          GP1_BALE_TOKEN: ${{ secrets.GP1_BALE_TOKEN }}
+          GP1_CHAT_ID: ${{ secrets.GP1_CHAT_ID }}
+        run: python toobit_test.py
