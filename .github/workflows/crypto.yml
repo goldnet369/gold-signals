@@ -21,21 +21,30 @@ jobs:
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
           REPORT_BALE_TOKEN: ${{ secrets.REPORT_BALE_TOKEN }}
         run: python crypto_signals.py
-      - name: Gold Plus 31
+      - name: Gold Plus
         continue-on-error: true
         env:
           GP31_BALE_TOKEN: ${{ secrets.GP31_BALE_TOKEN }}
           GP31_CHAT_ID: ${{ secrets.GP31_CHAT_ID }}
           REPORT_BALE_TOKEN: ${{ secrets.REPORT_BALE_TOKEN }}
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
-        run: python goldplus31_signals.py
+        run: python goldplus_tp_signals.py
+      - name: Gold Plus 1
+        continue-on-error: true
+        env:
+          GP1_BALE_TOKEN: ${{ secrets.GP1_BALE_TOKEN }}
+          GP1_CHAT_ID: ${{ secrets.GP1_CHAT_ID }}
+          REPORT_BALE_TOKEN: ${{ secrets.REPORT_BALE_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+        run: python goldplus1_signals.py
       - name: Save state
         run: |
-          if [ -n "$(git status --porcelain crypto_state.json goldplus31_state.json)" ]; then
+          if [ -n "$(git status --porcelain crypto_state.json goldplustp_state.json goldplus1_state.json)" ]; then
             git config user.name "bot"
             git config user.email "bot@users.noreply.github.com"
             git add crypto_state.json
-            git add goldplus31_state.json 2>/dev/null || true
+            git add goldplustp_state.json 2>/dev/null || true
+            git add goldplus1_state.json 2>/dev/null || true
             git commit -m "state"
             for i in 1 2 3; do
               git pull --rebase && git push && break
