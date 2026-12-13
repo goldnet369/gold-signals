@@ -37,14 +37,24 @@ jobs:
           REPORT_BALE_TOKEN: ${{ secrets.REPORT_BALE_TOKEN }}
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
         run: python goldplus1_signals.py
+      - name: Toobit trader
+        continue-on-error: true
+        env:
+          TOOBIT_API_KEY: ${{ secrets.TOOBIT_API_KEY }}
+          TOOBIT_API_SECRET: ${{ secrets.TOOBIT_API_SECRET }}
+          GP1_BALE_TOKEN: ${{ secrets.GP1_BALE_TOKEN }}
+          GP1_CHAT_ID: ${{ secrets.GP1_CHAT_ID }}
+          TRADE_LIVE: ${{ secrets.TRADE_LIVE }}
+        run: python toobit_trader.py
       - name: Save state
         run: |
-          if [ -n "$(git status --porcelain crypto_state.json goldplustp_state.json goldplus1_state.json)" ]; then
+          if [ -n "$(git status --porcelain crypto_state.json goldplustp_state.json goldplus1_state.json toobit_state.json)" ]; then
             git config user.name "bot"
             git config user.email "bot@users.noreply.github.com"
             git add crypto_state.json
             git add goldplustp_state.json 2>/dev/null || true
             git add goldplus1_state.json 2>/dev/null || true
+            git add toobit_state.json 2>/dev/null || true
             git commit -m "state"
             for i in 1 2 3; do
               git pull --rebase && git push && break
