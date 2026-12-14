@@ -10,10 +10,24 @@ def pos_id():
     try:
         for p in d["data"]:
             if p.get("symbol") == SYM:
-                return str(p.get("positionId")), (st, d)
+                return str(p.get("positionId"))
     except Exception:
         pass
-    return None, (st, d)
+    return None
+
+
+def get_sl():
+    st, d = t.call("/api/v1/futures/tpsl/get_pending_orders", {"symbol": SYM}, signed=True)
+    try:
+        x = d["data"][0]
+        return x.get("id"), float(x.get("slPrice"))
+    except Exception:
+        return None, None
+
+
+def post(path, body):
+    st, d = t.call(path, body=body, signed=True, method="POST")
+    return "%s %s" % (st, t.j(d, 160))
 
 
 def main():
@@ -21,80 +35,107 @@ def main():
         t.say("⚠️ آزمایش واقعی بیتیونیکس اجرا نشد: تأیید «yes» داده نشده.")
         return
     A, B = [], []
-    A.append("🧪 آزمایش واقعی کوچک بیتیونیکس: %s، مقدار %s (حدود ۶ دلار)، ایزوله، اهرم ۳" % (SYM, QTY))
+    A.append("🧪 آزمایش ۲: جابه‌جایی حد ضرر بیتیونیکس (%s، مقدار %s، ایزوله، اهرم ۳)" % (SYM, QTY))
     st, d = t.call("/api/v1/futures/account", {"marginCoin": "USDT"}, signed=True)
     try:
         avail = float(d["data"]["available"])
     except Exception:
         avail = None
-    A.append("۱) موجودی آزاد: %s" % avail)
+    A.append("موجودی آزاد: %s" % avail)
     if avail is None or avail < 3:
-        t.say("\n".join(A + ["⛔ موجودی کافی نیست (حداقل ۳ دلار). ادامه داده نشد."]))
+        t.say("\n".join(A + ["⛔ موجودی کافی نیست."]))
         return
-    st, d = t.call("/api/v1/futures/account/change_margin_mode",
-                   body={"symbol": SYM, "marginCoin": "USDT", "marginMode": "ISOLATION"}, signed=True, method="POST")
-    A.append("۲) ایزوله: %s %s" % (st, t.j(d, 120)))
-    st, d = t.call("/api/v1/futures/account/change_leverage",
-                   body={"symbol": SYM, "marginCoin": "USDT", "leverage": 3}, signed=True, method="POST")
-    A.append("۳) اهرم ۳: %s %s" % (st, t.j(d, 120)))
+    t.call("/api/v1/futures/account/change_margin_mode",
+           body={"symbol": SYM, "marginCoin": "USDT", "marginMode": "ISOLATION"}, signed=True, method="POST")
+    t.call("/api/v1/futures/account/change_leverage",
+           body={"symbol": SYM, "marginCoin": "USDT", "leverage": 3}, signed=True, method="POST")
     st, d = t.call("/api/v1/futures/market/tickers", {"symbols": SYM})
     try:
         px = float(d["data"][0]["lastPrice"])
     except Exception:
         px = 0
-    A.append("۴) قیمت: %s" % px)
     if not px:
         t.say("\n".join(A + ["⛔ قیمت خوانده نشد."]))
         return
-    sl = "%.2f" % (px * 0.95)
+    sl0 = "%.2f" % (px * 0.95)
     st, d = t.call("/api/v1/futures/trade/place_order",
                    body={"symbol": SYM, "qty": QTY, "side": "BUY", "tradeSide": "OPEN", "orderType": "MARKET",
-                         "slPrice": sl, "slStopType": "MARK_PRICE", "slOrderType": "MARKET",
+                         "slPrice": sl0, "slStopType": "MARK_PRICE", "slOrderType": "MARKET",
                          "clientId": "gp1t%d" % int(time.time())}, signed=True, method="POST")
-    A.append("۵) باز کردن خرید با حد ضرر %s: %s %s" % (sl, st, t.j(d, 300)))
+    A.append("باز کردن با حد ضرر %s: %s %s" % (sl0, st, t.j(d, 150)))
     t.say("\n".join(A))
-    ok = st == 200 and isinstance(d, dict) and d.get("code") == 0
-    if not ok:
+    if not (st == 200 and isinstance(d, dict) and d.get("code") == 0):
         return
     pid = None
     try:
         time.sleep(4)
-        pid, (st, d) = pos_id()
-        B.append("۶) پوزیشن: id=%s %s" % (pid, t.j(d, 500)))
-        st, d = t.call("/api/v1/futures/tpsl/get_pending_orders", {"symbol": SYM}, signed=True)
-        B.append("۷) حد ضرر/سود ثبت‌شده: %s %s" % (st, t.j(d, 500)))
-        if pid:
-            sl2 = "%.2f" % (px * 0.96)
-            st, d = t.call("/api/v1/futures/tpsl/position/modify_order",
-                           body={"symbol": SYM, "positionId": pid, "slPrice": sl2, "slStopType": "MARK_PRICE"},
-                           signed=True, method="POST")
-            B.append("۸) جابه‌جایی حد ضرر به %s (modify): %s %s" % (sl2, st, t.j(d, 250)))
-            if not (isinstance(d, dict) and d.get("code") == 0):
-                st, d = t.call("/api/v1/futures/tpsl/position/place_order",
-                               body={"symbol": SYM, "positionId": pid, "slPrice": sl2, "slStopType": "MARK_PRICE"},
-                               signed=True, method="POST")
-                B.append("۸ب) جابه‌جایی با place_order: %s %s" % (st, t.j(d, 250)))
-            time.sleep(2)
-            st, d = t.call("/api/v1/futures/tpsl/get_pending_orders", {"symbol": SYM}, signed=True)
-            B.append("۹) حد ضرر بعد از جابه‌جایی: %s %s" % (st, t.j(d, 500)))
+        pid = pos_id()
+        oid, cur = get_sl()
+        B.append("پوزیشن %s | سفارش حد ضرر %s | حد ضرر فعلی %s" % (pid, oid, cur))
+        step = 0
+        done = False
+        names = ["modify (positionId)", "modify بعد از ۵ ثانیه انتظار", "place_order روی همان پوزیشن",
+                 "modify با شناسه‌ی سفارش (tpsl/modify_order)", "حذف سفارش و ثبت دوباره"]
+        for k in range(5):
+            target = round(px * (0.96 + 0.004 * k), 2)
+            tgt = "%.2f" % target
+            if k == 0:
+                r = post("/api/v1/futures/tpsl/position/modify_order",
+                         {"symbol": SYM, "positionId": pid, "slPrice": tgt, "slStopType": "MARK_PRICE"})
+                time.sleep(2)
+            elif k == 1:
+                r = "فقط انتظار"
+                time.sleep(5)
+            elif k == 2:
+                r = post("/api/v1/futures/tpsl/position/place_order",
+                         {"symbol": SYM, "positionId": pid, "slPrice": tgt, "slStopType": "MARK_PRICE"})
+                time.sleep(3)
+            elif k == 3:
+                oid, _ = get_sl()
+                r = post("/api/v1/futures/tpsl/modify_order",
+                         {"orderId": str(oid), "slPrice": tgt, "slStopType": "MARK_PRICE", "slQty": QTY})
+                time.sleep(3)
+            else:
+                oid, _ = get_sl()
+                r1 = post("/api/v1/futures/tpsl/cancel_order", {"symbol": SYM, "orderId": str(oid)})
+                time.sleep(2)
+                r2 = post("/api/v1/futures/tpsl/position/place_order",
+                          {"symbol": SYM, "positionId": pid, "slPrice": tgt, "slStopType": "MARK_PRICE"})
+                r = "cancel: %s | place: %s" % (r1, r2)
+                time.sleep(3)
+            oid, cur = get_sl()
+            hit = cur is not None and abs(cur - target) < 0.02
+            B.append("%d) %s ← هدف %s: %s | حد ضرر بعدش: %s %s" % (k + 1, names[k], tgt, r, cur, "✅ عوض شد" if hit else "❌"))
+            if hit and k != 1:
+                done = True
+                break
+            if hit:
+                done = True
+                break
+        B.append("نتیجه: %s" % ("یک روش جواب داد ✅" if done else "هیچ روشی حد ضرر را عوض نکرد ❌"))
     finally:
         if not pid:
-            pid, _ = pos_id()
+            pid = pos_id()
         if pid:
             st, d = t.call("/api/v1/futures/trade/place_order",
                            body={"symbol": SYM, "qty": QTY, "side": "SELL", "tradeSide": "CLOSE", "orderType": "MARKET",
                                  "positionId": pid, "clientId": "gp1c%d" % int(time.time())},
                            signed=True, method="POST")
-            B.append("۱۰) بستن پوزیشن: %s %s" % (st, t.j(d, 250)))
+            B.append("بستن پوزیشن: %s %s" % (st, t.j(d, 150)))
         else:
-            B.append("۱۰) پوزیشن پیدا نشد؛ در اپ بیتیونیکس دستی بررسی کن.")
+            B.append("پوزیشن پیدا نشد؛ در اپ بیتیونیکس دستی بررسی کن.")
         time.sleep(3)
-        p2, (st, d) = pos_id()
-        B.append("۱۱) پوزیشن بعد از بستن: %s" % (p2 or "ندارد ✅"))
-        st, d = t.call("/api/v1/futures/tpsl/get_pending_orders", {"symbol": SYM}, signed=True)
-        B.append("۱۲) حد ضرر باقی‌مانده: %s %s" % (st, t.j(d, 300)))
+        B.append("پوزیشن بعد از بستن: %s" % (pos_id() or "ندارد ✅"))
+        oid, cur = get_sl()
+        if oid:
+            B.append("حد ضرر باقی‌مانده %s؛ حذف: %s" % (oid, post("/api/v1/futures/tpsl/cancel_order", {"symbol": SYM, "orderId": str(oid)})))
+        else:
+            B.append("حد ضرر باقی‌مانده: ندارد ✅")
         st, d = t.call("/api/v1/futures/account", {"marginCoin": "USDT"}, signed=True)
-        B.append("۱۳) حساب: %s" % t.j(d, 300))
+        try:
+            B.append("موجودی: %s" % d["data"]["available"])
+        except Exception:
+            pass
         t.say("\n".join(B))
 
 
