@@ -3,9 +3,8 @@ from datetime import datetime, timezone, timedelta
 
 UTC = timezone.utc
 STATE_FILE = "gold_morning_state.json"
-HOLD_BARS = 72
+HOLD_BARS = 48
 FEE = 0.0006
-MIN_MOVE_ATR = 1.0
 
 
 def utcnow():
@@ -60,23 +59,26 @@ def tehran(now):
 
 
 def replay(pos, rows):
-    d, entry, atr, risk = pos["d"], pos["entry"], pos["atr"], pos["risk"]
-    sl, ext = entry - d * risk, entry
+    d, entry, risk = pos["d"], pos["entry"], pos["risk"]
+    sl = pos["sl0"]
+    tps = pos["tps"]
     t0 = datetime.fromisoformat(pos["t"])
-    n = 0
     fee = FEE * entry / risk
+    hits, n = 0, 0
     for x in rows:
         if x["t"] <= t0:
             continue
         n += 1
         if (x["l"] <= sl) if d == 1 else (x["h"] >= sl):
-            return {"done": True, "r": d * (sl - entry) / risk - fee, "why": "SL"}
-        ext = max(ext, x["h"]) if d == 1 else min(ext, x["l"])
-        ns = ext - d * 3 * atr
-        sl = max(sl, ns) if d == 1 else min(sl, ns)
+            return {"done": True, "hits": hits, "r": (sum([1, 2, 3][:hits]) - (3 - hits)) / 3 - fee, "why": "SL"}
+        while hits < 3 and ((x["h"] >= tps[hits]) if d == 1 else (x["l"] <= tps[hits])):
+            hits += 1
+        if hits == 3:
+            return {"done": True, "hits": 3, "r": 2.0 - fee, "why": "TP"}
         if n >= HOLD_BARS:
-            return {"done": True, "r": d * (x["c"] - entry) / risk - fee, "why": "EXP"}
-    return {"done": False, "sl": sl, "now_r": d * (rows[-1]["c"] - entry) / risk}
+            cr = max(-1.0, d * (x["c"] - entry) / risk)
+            return {"done": True, "hits": hits, "r": (sum([1, 2, 3][:hits]) + (3 - hits) * cr) / 3 - fee, "why": "EXP"}
+    return {"done": False, "hits": hits}
 
 
 def load():
@@ -97,20 +99,20 @@ def track(state, rows, now):
     for pos in state["pos"]:
         res = replay(pos, rows)
         side = "خرید" if pos["d"] == 1 else "فروش"
+        old = pos.get("h_sent", 0)
+        for k in range(old + 1, res["hits"] + 1):
+            if k < 3 or not res["done"]:
+                send("🎯 سیگنال روزانه‌ی طلا | TP%d خورد ✅ | %s XAUUSD\nیک‌سوم معامله را ببند.\n⏰ %s تهران" % (k, side, tehran(now)))
+        pos["h_sent"] = res["hits"]
         if res["done"]:
             st["n"] += 1
             st["w"] += 1 if res["r"] > 0 else 0
             st["r"] = round(st["r"] + res["r"], 3)
-            why = "حد ضرر متحرک زده شد" if res["why"] == "SL" else "بعد از ۳ روز بسته شد"
-            send("%s سیگنال روزانه‌ی طلا | %s XAUUSD بسته شد | %+.2f واحد ریسک\n(%s)\n\n"
+            why = {"SL": "حد ضرر زده شد", "TP": "هر سه هدف خورد", "EXP": "بعد از حدود ۲ روز کاری با قیمت بازار بسته شد"}[res["why"]]
+            send("%s سیگنال روزانه‌ی طلا | %s XAUUSD بسته شد | %+.2f واحد ریسک | TP خورده: %d از ۳\n(%s)\n\n"
                  "📊 آمار سیگنال روزانه‌ی طلا (معامله‌ی مجازی): %d معامله | سودده %d | مجموع %+.1f واحد ریسک" % (
-                     "✅" if res["r"] > 0 else "❌", side, res["r"], why, st["n"], st["w"], st["r"]))
+                     "✅" if res["r"] > 0 else "❌", side, res["r"], res["hits"], why, st["n"], st["w"], st["r"]))
             continue
-        old = pos.get("sl_sent", pos["sl0"])
-        if abs(res["sl"] - old) >= MIN_MOVE_ATR * pos["atr"] and ((res["sl"] > old) == (pos["d"] == 1)):
-            if send("🔔 سیگنال روزانه‌ی طلا | حد ضرر جدید | %s XAUUSD\nحد ضرر را به %.2f ببر (قبلی: %.2f)\n"
-                    "سود فعلی حدود %+.1f واحد ریسک\n⏰ %s تهران" % (side, res["sl"], old, res["now_r"], tehran(now))):
-                pos["sl_sent"] = res["sl"]
         keep.append(pos)
     state["pos"] = keep
 
@@ -124,19 +126,20 @@ def signal(state, rows, now):
     if m == 0:
         return False
     d = 1 if m > 0 else -1
-    a = unit(rows)
-    risk = 2 * a
+    risk = 1.5 * unit(rows)
     sl = c - d * risk
-    state["pos"].append({"d": d, "entry": c, "atr": a, "risk": risk, "sl0": sl, "t": rows[-1]["t"].isoformat()})
+    tps = [c + d * risk * k for k in (1, 2, 3)]
+    state["pos"].append({"d": d, "entry": c, "risk": risk, "sl0": sl, "tps": tps, "t": rows[-1]["t"].isoformat()})
     buy = d == 1
     send("🌅 سیگنال روزانه‌ی طلا | %s %s XAUUSD\n"
          "روش: مومنتوم ۷۲ ساعته (قیمت نسبت به ۳ روز قبل %+.2f٪)\n\n"
-         "📍 ورود: حدود %.2f\n🛑 حد ضرر اولیه: %.2f (%.1f دلار فاصله)\n"
-         "🎯 هدف ثابت ندارد؛ با حد ضرر متحرک.\nوقتی ربات «حد ضرر جدید» فرستاد، همان را جابه‌جا کن.\n\n"
-         "⏰ ساعت تهران: %s\nℹ️ ممکن است تا ۳ روز باز بماند.\n\n"
-         "⚠️ کمی کمتر از نیمی از معامله‌ها برنده است. این روش در دوره‌ی صعودی طلا آزمایش شده و "
-         "اگر روند عوض شود ممکن است بدتر شود. سیگنال تضمینی نیست، حجم کم." % (
-             "🟢" if buy else "🔴", "خرید" if buy else "فروش", m * 100, c, sl, risk, tehran(now)))
+         "📍 ورود: حدود %.2f\n🛑 حد ضرر: %.2f (%.1f دلار فاصله)\n"
+         "🎯 TP1: %.2f\n🎯 TP2: %.2f\n🎯 TP3: %.2f\n\n"
+         "⏱ از هر هدف یک‌سوم ببند. اگر تا حدود ۲ روز کاری به هدف یا حد ضرر نخورد، با قیمت بازار ببند.\n"
+         "⏰ ساعت تهران: %s\n\n"
+         "⚠️ کمی کمتر از نیمی از معامله‌ها برنده است و سود هر معامله کوچک است. این روش در دوره‌ی صعودی طلا "
+         "آزمایش شده و اگر روند عوض شود ممکن است بدتر شود. سیگنال تضمینی نیست، حجم کم." % (
+             "🟢" if buy else "🔴", "خرید" if buy else "فروش", m * 100, c, sl, risk, tps[0], tps[1], tps[2], tehran(now)))
     return True
 
 
