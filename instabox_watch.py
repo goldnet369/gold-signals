@@ -7,9 +7,10 @@ KEY = os.environ.get("INSTABOX_API_KEY", "")
 
 def call(path, method="GET", body=None):
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(BASE + path, data=data, method=method,
-                                 headers={"X-API-Key": KEY, "Content-Type": "application/json",
-                                          "User-Agent": "Mozilla/5.0"})
+    headers = {"X-API-Key": KEY, "Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+    if method == "POST":
+        headers["Idempotency-Key"] = "watch-%d" % int(time.time())
+    req = urllib.request.Request(BASE + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=30) as r:
             return r.status, r.read().decode()[:3000]
@@ -54,13 +55,16 @@ def main():
     time.sleep(25)
     st3, b3 = call("/v1/machines/" + NAME)
     new = "نامشخص"
+    ok = False
     try:
         m2 = json.loads(b3)
         new = "%s | آخرین شروع: %s" % (m2.get("state"), m2.get("runStartedAt"))
+        ok = m2.get("state") == "running"
     except Exception:
         pass
-    send("🔁 نگهبان اینستابکس: ماشین روشن نبود\nقبل: %s\nدستور روشن‌شدن: کد %s\n%s\nبعد از ۲۵ ثانیه: %s" % (
-        old, st2, b2[:200] if st2 != 200 else "", new))
+    if ok or time.gmtime().tm_min < 10:
+        send("🔁 نگهبان اینستابکس: ماشین روشن نبود\nقبل: %s\nدستور روشن‌شدن: کد %s\n%s\nبعد از ۲۵ ثانیه: %s" % (
+            old, st2, b2[:250] if st2 not in (200, 202) else "", new))
 
 
 if __name__ == "__main__":
