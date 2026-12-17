@@ -30,6 +30,13 @@ jobs:
           BALE_TOKEN: ${{ secrets.BALE_TOKEN }}
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
           TWELVE_KEY: ${{ secrets.TWELVE_KEY }}
+      - name: Morning signal
+        continue-on-error: true
+        run: python gold_morning.py
+        env:
+          BALE_TOKEN: ${{ secrets.BALE_TOKEN }}
+          BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
+          TWELVE_KEY: ${{ secrets.TWELVE_KEY }}
       - name: Gold Plus FX
         continue-on-error: true
         run: python goldplus_fx_tp_signals.py
@@ -41,9 +48,10 @@ jobs:
         run: |
           git config user.name "gold-bot"
           git config user.email "gold-bot@users.noreply.github.com"
-          if [ -n "$(git status --porcelain gold_state.json gold_night_state.json goldplusfxtp_state.json 2>/dev/null)" ]; then
+          if [ -n "$(git status --porcelain gold_state.json gold_night_state.json gold_morning_state.json goldplusfxtp_state.json 2>/dev/null)" ]; then
             git add gold_state.json
             git add gold_night_state.json 2>/dev/null || true
+            git add gold_morning_state.json 2>/dev/null || true
             git add goldplusfxtp_state.json 2>/dev/null || true
             git commit -m "update state"
             git pull --rebase -q
