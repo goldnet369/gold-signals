@@ -7,6 +7,7 @@ LIVE = os.environ.get("TRADE_LIVE", "") == "1"
 SRC_STATE = "goldplus1_state.json"
 STATE_FILE = "bitunix_state.json"
 CORE = ["BTC", "ETH", "SOL", "XAUT"]
+ALL_COINS = True
 MARGIN = 3.0
 MAX_MARGIN = 5.0
 MAX_LEV = 10
@@ -104,6 +105,7 @@ def open_trade(state, coin, pos, sp, now):
     head = "🤖 ربات خودکار | %s %s" % ("خرید" if d == 1 else "فروش", coin)
     if not s:
         say("⚠️ %s\nقرارداد %s پیدا نشد." % (head, sym(coin)))
+        state["skipped"].append(coin + ":" + pos["t"])
         return
     minq, bp, qp = s
     px = last_price(coin, pos["entry"])
@@ -200,10 +202,11 @@ def main(now=None):
             pos_all = json.load(f).get("pos", {})
     except Exception:
         return
-    pos_all = {norm(k): v for k, v in pos_all.items() if norm(k) in CORE}
+    pos_all = {norm(k): v for k, v in pos_all.items() if ALL_COINS or norm(k) in CORE}
     if not state["announced"]:
-        say("🤖 ربات خودکار بیتیونیکس فعال شد.\nحالت: %s\nفقط BTC، ETH، SOL و XAUT | اهرم خودکار تا %dx ایزوله | حاشیه هر معامله حدود %.0f دلار | حداکثر %d معامله" % (
-            "واقعی" if LIVE else "آزمایشی (سفارشی ثبت نمی‌شود)", MAX_LEV, MARGIN, MAX_OPEN))
+        say("🤖 ربات خودکار بیتیونیکس فعال شد.\nحالت: %s\n%s | اهرم خودکار تا %dx ایزوله | حاشیه هر معامله حدود %.0f دلار | حداکثر %d معامله" % (
+            "واقعی" if LIVE else "آزمایشی (سفارشی ثبت نمی‌شود)",
+            "همه‌ی ارزهای گلد پلاس ۱" if ALL_COINS else "فقط BTC، ETH، SOL و XAUT", MAX_LEV, MARGIN, MAX_OPEN))
         state["announced"] = True
     acc = account()
     if acc and state["start"] is None:
