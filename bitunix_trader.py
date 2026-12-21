@@ -2,6 +2,7 @@ import os, json, time
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, ROUND_DOWN
 import bitunix_test as bx
+import bitunix_ctrl as ctl
 
 LIVE = os.environ.get("TRADE_LIVE", "") == "1"
 SRC_STATE = "goldplus1_state.json"
@@ -199,10 +200,18 @@ def main(now=None):
     state = load()
     try:
         with open(SRC_STATE) as f:
-            pos_all = json.load(f).get("pos", {})
+            raw = json.load(f).get("pos", {})
     except Exception:
+        raw = None
+    pos_all = {norm(k): v for k, v in (raw or {}).items() if ALL_COINS or norm(k) in CORE}
+    try:
+        ctl.handle(state, LIVE, pos_all)
+    except Exception as e:
+        print("ctl error", type(e).__name__, str(e)[:100])
+    if raw is None:
+        with open(STATE_FILE, "w") as f:
+            json.dump(state, f)
         return
-    pos_all = {norm(k): v for k, v in pos_all.items() if ALL_COINS or norm(k) in CORE}
     if not state["announced"]:
         say("🤖 ربات خودکار بیتیونیکس فعال شد.\nحالت: %s\n%s | اهرم خودکار تا %dx ایزوله | حاشیه هر معامله حدود %.0f دلار | حداکثر %d معامله" % (
             "واقعی" if LIVE else "آزمایشی (سفارشی ثبت نمی‌شود)",
@@ -223,7 +232,7 @@ def main(now=None):
             close_if_gone(state, coin)
     for coin, p in pos_all.items():
         key = coin + ":" + p["t"]
-        if coin in state["open"] or key in state["skipped"] or state["paused"]:
+        if coin in state["open"] or key in state["skipped"] or state["paused"] or not state.get("enabled", True):
             continue
         if not fresh(p, now):
             state["skipped"].append(key)
