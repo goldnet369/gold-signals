@@ -44,6 +44,7 @@ jobs:
           BITUNIX_API_SECRET: ${{ secrets.BITUNIX_API_SECRET }}
           GP1_BALE_TOKEN: ${{ secrets.GP1_BALE_TOKEN }}
           GP1_CHAT_ID: ${{ secrets.GP1_CHAT_ID }}
+          BITUNIX_OWNER_ID: ${{ secrets.BITUNIX_OWNER_ID }}
           TRADE_LIVE: ${{ secrets.TRADE_LIVE }}
         run: python bitunix_trader.py
       - name: Save state
