@@ -5,6 +5,9 @@ on:
       days:
         description: days of history
         default: '120'
+      offset:
+        description: days to skip back from today
+        default: '0'
 jobs:
   bt:
     runs-on: ubuntu-latest
@@ -17,6 +20,7 @@ jobs:
       - run: python scalp_bt.py
         env:
           DAYS: ${{ github.event.inputs.days }}
+          OFFSET: ${{ github.event.inputs.offset }}
           TWELVE_KEY: ${{ secrets.TWELVE_KEY }}
           REPORT_BALE_TOKEN: ${{ secrets.REPORT_BALE_TOKEN }}
           BALE_CHAT_ID: ${{ secrets.BALE_CHAT_ID }}
