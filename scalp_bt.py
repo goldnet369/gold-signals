@@ -1,9 +1,10 @@
 import os, sys, json, time, random, math, urllib.parse, urllib.request, datetime as dt
 
 DAYS = int(os.environ.get('DAYS') or 120)
+OFF = int(os.environ.get('OFFSET') or 0)
 SP = 0.30          # spread in USD
 HOLD = 48          # max bars in trade (4h)
-MINR, MAXR = 1.0, 6.0
+MINR, MAXR = 0.7, 4.0   # risk limits in ATR units
 UTC = dt.timezone.utc
 
 
@@ -32,7 +33,7 @@ def get(url):
 
 
 def load(key, days):
-    end = dt.datetime.now(UTC)
+    end = dt.datetime.now(UTC) - dt.timedelta(days=OFF)
     start = end - dt.timedelta(days=days)
     out = {}
     while True:
@@ -123,10 +124,10 @@ def h1_trend(ts, B):
     return [tr.get(t.replace(minute=0, second=0, microsecond=0), 0) for t in ts]
 
 
-def trade(B, i, d, sl, rr):
+def trade(B, i, d, sl, rr, a):
     ent = B[i][0]
     risk = abs(ent - sl)
-    if (d == 1 and sl >= ent) or (d == -1 and sl <= ent) or risk < MINR or risk > MAXR:
+    if (d == 1 and sl >= ent) or (d == -1 and sl <= ent) or risk < MINR * a or risk > MAXR * a:
         return None
     tp = ent + d * risk * rr
     end = min(i + HOLD, len(B) - 1)
@@ -147,14 +148,14 @@ def trade(B, i, d, sl, rr):
     return ((ex - ent) * d, risk, end)
 
 
-def run(sigs, B):
+def run(sigs, B, A):
     # sigs: list of (signal_bar_index, d, sl); entry = next bar open; one trade at a time
     res, busy = [], -1
     for si, d, sl in sorted(sigs):
         i = si + 1
         if i <= busy or i >= len(B) - 1:
             continue
-        r = trade(B, i, d, sl, RR)
+        r = trade(B, i, d, sl, RR, A[si])
         if r:
             res.append((i, r[0], r[1]))
             busy = r[2]
@@ -234,15 +235,17 @@ def main():
         RR = rr
         for en in (20, 34):
             E = ema(C, en)
-            rows.append(('EMA-pullback e%d' % en, rr, run(s1(ts, B, tr, A, E), B)))
+            rows.append(('EMA-pullback e%d' % en, rr, run(s1(ts, B, tr, A, E), B, A)))
         for nm, a, b, c in (('London-break', 0, 420, 660), ('NY-break', 720, 810, 1020)):
-            rows.append((nm, rr, run(s2(ts, B, A, a, b, c), B)))
+            rows.append((nm, rr, run(s2(ts, B, A, a, b, c), B, A)))
         for th in (20, 25, 30):
-            rows.append(('RSI7 th%d' % th, rr, run(s3(ts, B, tr, A, R7, th), B)))
+            rows.append(('RSI7 th%d' % th, rr, run(s3(ts, B, tr, A, R7, th), B, A)))
     out = ['بک‌تست اسکلپ طلا (XAU/USD ۵ دقیقه)', '%d کندل | %s تا %s | اسپرد %.2f$ (تست حساسیت با ۰٫۵۰)' % (
         len(B), ts[0].date(), ts[-1].date(), SP),
         'ورود: باز شدن کندل بعد از سیگنال | اگر SL و TP هم‌زمان: SL | حداکثر نگهداری ۴ ساعت',
-        'ستون‌ها: n برد٪ میانگینR PF | R با اسپرد۰٫۵ | نیمه۱ نیمه۲', '']
+        'ستون‌ها: n برد٪ میانگینR PF | R با اسپرد۰٫۵ | نیمه۱ نیمه۲',
+        'کیفیت داده: روزها=%d | کندل آخر هفته=%d | کندل بدون حرکت=%d' % (
+            len(set(t.date() for t in ts)), sum(1 for t in ts if t.weekday() >= 5), sum(1 for b in B if b[1] == b[2])), '']
     best = []
     for nm, rr, res in rows:
         n, w, m, pf = st(res, SP)
