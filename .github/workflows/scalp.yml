@@ -1,0 +1,33 @@
+name: scalp
+on:
+  workflow_dispatch:
+concurrency:
+  group: scalp
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: run
+        run: python scalp_bot.py
+        env:
+          SC_KEY: ${{ secrets.SC_KEY }}
+          SC_SECRET: ${{ secrets.SC_SECRET }}
+          SC_BALE_TOKEN: ${{ secrets.SC_BALE_TOKEN }}
+          SC_CHAT_ID: ${{ secrets.SC_CHAT_ID }}
+      - name: save state
+        run: |
+          git config user.name "scalp-bot"
+          git config user.email "scalp-bot@users.noreply.github.com"
+          git add scalp_state.json
+          git diff --cached --quiet && exit 0
+          git commit -qm "state"
+          git pull --rebase -q || true
+          git push -q
