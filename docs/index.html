@@ -117,7 +117,9 @@ function card(label,val,unit,sub,est){return `<div class="p ${est?'est':''}"><sm
 async function prices(){
   let P=window.__P;
   if(!P){try{const r=await fetch('prices.json?t='+Date.now(),{cache:'no-store'});if(r.ok)P=await r.json()}catch(e){}}
-  if(!P){$('prices').innerHTML='<div class="sub" style="grid-column:1/3">منتظر اولین به‌روزرسانی قیمت‌ها</div>';return}
+  P=P||{};
+  if(!(P.usdt&&P.usdt.irt)){try{const r=await fetch('https://api.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls');const d=await r.json();const v=Object.values(d.stats)[0];P.usdt={irt:parseFloat(v.latest)/10,src:'نوبیتکس (زنده)'};P.t=P.t||new Date().toISOString()}catch(e){}}
+  if(!P.usdt&&!P.ounce){$('prices').innerHTML='<div class="sub" style="grid-column:1/3">منتظر اولین به‌روزرسانی قیمت‌ها</div>';return}
   const ageMin=P.t?Math.round((Date.now()-Date.parse(P.t))/60000):null;
   $('upd').innerHTML=ageMin==null||isNaN(ageMin)?'':`<span class="${ageMin>90?'stale':''}">(${ageMin<1?'همین حالا':fa(ageMin)+' دقیقه پیش'})</span>`;
   const usd=P.usdt&&P.usdt.irt, oz=P.ounce&&P.ounce.usd;
