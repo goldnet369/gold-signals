@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b1220">
+<link rel="manifest" href="manifest.json">
+<title>تقویم و قیمت</title>
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1220;--panel:#131d33;--panel2:#1a2744;--ink:#eef3ff;--mute:#8fa2c4;--gold:#ffc94d;--red:#ff6b6b;--f:'Vazirmatn',Tahoma,sans-serif;color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f)}
+body{padding:14px;display:flex;justify-content:center}
+main{width:100%;max-width:460px;display:flex;flex-direction:column;gap:12px}
+.hero{background:linear-gradient(160deg,#1c2f5a,#101a31);border-radius:22px;padding:18px 16px;text-align:center}
+#clock{font-size:46px;font-weight:800;letter-spacing:1px;font-variant-numeric:tabular-nums;direction:ltr}
+#clock small{font-size:20px;color:var(--gold)}
+#jd{font-size:19px;font-weight:700;margin-top:4px}
+.sub{color:var(--mute);font-size:13px;margin-top:4px;line-height:1.8}
+.card{background:var(--panel);border-radius:18px;padding:14px}
+.card h2{margin:0 0 8px;font-size:14px;color:var(--mute);font-weight:700}
+.ev{display:flex;gap:8px;align-items:flex-start;padding:6px 0;font-size:15px;line-height:1.7}
+.tag{flex:none;background:var(--panel2);color:var(--mute);border-radius:8px;padding:1px 8px;font-size:11px;margin-top:3px}
+.tag.h{background:#4a1f2a;color:var(--red)}
+.up{display:flex;gap:10px;align-items:baseline;padding:5px 0;font-size:14px;border-top:1px solid #ffffff10}
+.up:first-of-type{border-top:0}
+.up b{flex:none;width:92px;color:var(--gold);font-weight:700}
+.up.h span{color:var(--red)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.p{background:var(--panel2);border-radius:14px;padding:11px 12px;min-width:0}
+.p small{display:block;color:var(--mute);font-size:12px}
+.p b{display:block;font-size:19px;margin-top:2px;font-variant-numeric:tabular-nums}
+.p i{display:block;font-style:normal;color:var(--mute);font-size:11px;margin-top:2px}
+.p.est b{color:var(--gold)}
+.note{font-size:11px;color:var(--mute);line-height:1.8;text-align:center}
+.stale{color:var(--red)}
+</style>
+</head>
+<body>
+<main>
+  <section class="hero">
+    <div id="clock">--:--<small>:--</small></div>
+    <div id="jd"></div>
+    <div class="sub" id="dates"></div>
+  </section>
+  <section class="card"><h2>مناسبت امروز</h2><div id="today"></div></section>
+  <section class="card"><h2>مناسبت‌های پیش‌رو</h2><div id="upcoming"></div></section>
+  <section class="card">
+    <h2>قیمت‌ها <span id="upd" style="font-weight:400"></span></h2>
+    <div class="grid" id="prices"></div>
+  </section>
+  <div class="note">قیمت‌ها تقریبی و فقط برای اطلاع هستند و پیشنهاد معامله نیستند. مناسبت‌های قمری ممکن است با رؤیت هلال در ایران یک روز فرق کنند.</div>
+</main>
+<script>
+const TZ='Asia/Tehran';
+const JM=['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'];
+const HM=['محرم','صفر','ربیع‌الاول','ربیع‌الثانی','جمادی‌الاول','جمادی‌الثانی','رجب','شعبان','رمضان','شوال','ذی‌القعده','ذی‌الحجه'];
+function parts(date,cal){
+  const f=new Intl.DateTimeFormat('en-US-u-ca-'+cal+'-nu-latn',{year:'numeric',month:'numeric',day:'numeric',timeZone:TZ});
+  const o={};f.formatToParts(date).forEach(p=>{if(p.type!=='literal')o[p.type]=parseInt(p.value,10)});
+  return {y:o.year,m:o.month,d:o.day};
+}
+const jal=d=>parts(d,'persian'), hij=d=>parts(d,'islamic-civil');
+const SOL={
+'1-1':['جشن نوروز',1],'1-2':['عید نوروز',1],'1-3':['عید نوروز',1],'1-4':['عید نوروز',1],'1-12':['روز جمهوری اسلامی',1],'1-13':['روز طبیعت (سیزده‌بدر)',1],
+'1-25':['روز بزرگداشت عطار نیشابوری',0],'2-1':['روز بزرگداشت سعدی',0],'2-10':['روز ملی خلیج فارس',0],'2-12':['روز معلم',0],'2-25':['روز بزرگداشت فردوسی',0],'2-28':['روز بزرگداشت خیام',0],
+'3-3':['آزادسازی خرمشهر',0],'3-14':['رحلت امام خمینی',1],'3-15':['قیام ۱۵ خرداد',1],'4-7':['روز قوه قضاییه',0],'5-14':['روز مشروطیت',0],'5-17':['روز خبرنگار',0],'5-26':['روز ورود آزادگان',0],
+'6-31':['آغاز هفته دفاع مقدس',0],'7-8':['روز بزرگداشت مولوی',0],'7-20':['روز بزرگداشت حافظ',0],'8-13':['روز دانش‌آموز',0],'9-5':['روز بسیج مستضعفین',0],'9-16':['روز دانشجو',0],'9-30':['شب یلدا',0],
+'10-9':['حماسه ۹ دی',0],'10-19':['قیام مردم قم',0],'11-12':['بازگشت امام خمینی به ایران',0],'11-22':['پیروزی انقلاب اسلامی',1],'12-29':['ملی شدن صنعت نفت',1]
+};
+const LUN={
+'1-1':['آغاز ماه محرم',0],'1-9':['تاسوعای حسینی',1],'1-10':['عاشورای حسینی',1],'2-20':['اربعین حسینی',1],'2-28':['رحلت پیامبر و شهادت امام حسن',1],'2-last':['شهادت امام رضا',1],
+'3-17':['میلاد پیامبر و امام صادق',1],'6-3':['شهادت حضرت فاطمه',1],'7-13':['ولادت امام علی',1],'7-27':['مبعث پیامبر',1],'8-3':['ولادت امام حسین',0],'8-15':['ولادت امام زمان',1],
+'9-1':['آغاز ماه رمضان',0],'9-15':['ولادت امام حسن',0],'9-21':['شهادت امام علی',1],'10-1':['عید فطر',1],'10-2':['تعطیل عید فطر',1],'10-25':['شهادت امام صادق',1],'12-10':['عید قربان',1],'12-18':['عید غدیر خم',1]
+};
+function dayInfo(date){
+  const j=jal(date),h=hij(date),next=hij(new Date(date.getTime()+864e5));
+  const out=[];
+  const s=SOL[j.m+'-'+j.d];if(s)out.push({t:s[0],h:!!s[1]});
+  const l=LUN[h.m+'-'+h.d]||(next.m!==h.m?LUN[h.m+'-last']:null);if(l)out.push({t:l[0],h:!!l[1]});
+  const wd=new Intl.DateTimeFormat('en-US',{weekday:'short',timeZone:TZ}).format(date);
+  return {j,h,list:out,holiday:out.some(x=>x.h)||wd==='Fri',friday:wd==='Fri'};
+}
+function upcoming(date,n=5,span=60){
+  const r=[];
+  for(let i=1;i<=span&&r.length<n;i++){
+    const d=new Date(date.getTime()+i*864e5),info=dayInfo(d);
+    info.list.forEach(e=>{if(r.length<n)r.push({days:i,t:e.t,h:e.h,j:info.j})});
+  }
+  return r;
+}
+const $=id=>document.getElementById(id);
+const fa=n=>Number(n).toLocaleString('fa-IR');
+function tick(){
+  const now=new Date();
+  const t=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:TZ}).format(now).split(':');
+  $('clock').innerHTML=`${fa(t[0].padStart(2,'0')).replace(/^(.)$/,'۰$1')}:${fa(t[1])}<small>:${fa(t[2])}</small>`;
+  const i=dayInfo(now),wd=new Intl.DateTimeFormat('fa-IR',{weekday:'long',timeZone:TZ}).format(now);
+  $('jd').textContent=`${wd} ${fa(i.j.d)} ${JM[i.j.m-1]} ${fa(i.j.y).replace(/٬/g,'')}`;
+  const g=new Intl.DateTimeFormat('fa-IR-u-ca-gregory',{day:'numeric',month:'long',year:'numeric',timeZone:TZ}).format(now);
+  $('dates').innerHTML=`${fa(i.h.d)} ${HM[i.h.m-1]} ${fa(i.h.y).replace(/٬/g,'')} قمری · ${g} میلادی<br>ساعت به وقت تهران`;
+  return i;
+}
+let lastDay='';
+function renderDay(){
+  const now=new Date(),i=dayInfo(now);
+  const key=i.j.y+'-'+i.j.m+'-'+i.j.d;if(key===lastDay)return;lastDay=key;
+  let h='';
+  i.list.forEach(e=>{h+=`<div class="ev"><span class="tag ${e.h?'h':''}">${e.h?'تعطیل':'مناسبت'}</span><span>${e.t}</span></div>`});
+  if(i.friday&&!i.list.some(e=>e.h))h+=`<div class="ev"><span class="tag h">تعطیل</span><span>جمعه</span></div>`;
+  if(!h)h='<div class="ev"><span class="tag">—</span><span>مناسبت رسمی ثبت‌شده‌ای نیست</span></div>';
+  $('today').innerHTML=h;
+  $('upcoming').innerHTML=upcoming(now).map(u=>`<div class="up ${u.h?'h':''}"><b>${u.days===1?'فردا':fa(u.days)+' روز دیگر'}</b><span>${fa(u.j.d)} ${JM[u.j.m-1]} · ${u.t}</span></div>`).join('')||'<div class="sub">چیزی در ۶۰ روز آینده نیست</div>';
+}
+function card(label,val,unit,sub,est){return `<div class="p ${est?'est':''}"><small>${label}</small><b>${val==null?'—':fa(Math.round(val))}</b><i>${unit}${sub?' · '+sub:''}</i></div>`}
+async function prices(){
+  let P=window.__P;
+  if(!P){try{const r=await fetch('prices.json?t='+Date.now(),{cache:'no-store'});if(r.ok)P=await r.json()}catch(e){}}
+  if(!P){$('prices').innerHTML='<div class="sub" style="grid-column:1/3">منتظر اولین به‌روزرسانی قیمت‌ها</div>';return}
+  const ageMin=P.t?Math.round((Date.now()-Date.parse(P.t))/60000):null;
+  $('upd').innerHTML=ageMin==null||isNaN(ageMin)?'':`<span class="${ageMin>90?'stale':''}">(${ageMin<1?'همین حالا':fa(ageMin)+' دقیقه پیش'})</span>`;
+  const usd=P.usdt&&P.usdt.irt, oz=P.ounce&&P.ounce.usd;
+  const g18=(usd&&oz)?oz/31.1035*0.75*usd:null;
+  $('prices').innerHTML=
+    card('تتر',usd,'تومان',P.usdt&&P.usdt.src)+
+    card('دلار (تقریبی)',usd,'تومان','هم‌قیمت تتر',true)+
+    card('انس جهانی طلا',oz,'دلار',P.ounce&&P.ounce.src)+
+    card('طلای ۱۸ عیار (تخمینی)',g18,'تومان / گرم','از انس و دلار',true)+
+    card('سکه امامی',P.coin&&P.coin.irt,'تومان',P.coin?P.coin.src:'منبع افزوده نشده');
+}
+function loop(){tick();renderDay()}
+loop();setInterval(loop,1000);
+prices();setInterval(prices,120000);
+</script>
+</body>
+</html>
