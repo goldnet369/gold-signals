@@ -52,6 +52,7 @@ main{width:100%;max-width:460px;display:flex;flex-direction:column;gap:12px}
   </section>
   <div class="note">قیمت‌ها تقریبی و فقط برای اطلاع هستند و پیشنهاد معامله نیستند. مناسبت‌های قمری ممکن است با رؤیت هلال در ایران یک روز فرق کنند.</div>
 </main>
+<script src="p.js?v=1"></script>
 <script>
 const TZ='Asia/Tehran';
 const JM=['فروردین','اردیبهشت','خرداد','تیر','مرداد','شهریور','مهر','آبان','آذر','دی','بهمن','اسفند'];
@@ -95,7 +96,7 @@ const fa=n=>Number(n).toLocaleString('fa-IR');
 function tick(){
   const now=new Date();
   const t=new Intl.DateTimeFormat('en-GB',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:TZ}).format(now).split(':');
-  $('clock').innerHTML=`${fa(t[0].padStart(2,'0')).replace(/^(.)$/,'۰$1')}:${fa(t[1])}<small>:${fa(t[2])}</small>`;
+  const q=x=>fa(x).length<2?'۰'+fa(x):fa(x);$('clock').innerHTML=`${q(t[0])}:${q(t[1])}<small>:${q(t[2])}</small>`;
   const i=dayInfo(now),wd=new Intl.DateTimeFormat('fa-IR',{weekday:'long',timeZone:TZ}).format(now);
   $('jd').textContent=`${wd} ${fa(i.j.d)} ${JM[i.j.m-1]} ${fa(i.j.y).replace(/٬/g,'')}`;
   const g=new Intl.DateTimeFormat('fa-IR-u-ca-gregory',{day:'numeric',month:'long',year:'numeric',timeZone:TZ}).format(now);
@@ -112,24 +113,6 @@ function renderDay(){
   if(!h)h='<div class="ev"><span class="tag">—</span><span>مناسبت رسمی ثبت‌شده‌ای نیست</span></div>';
   $('today').innerHTML=h;
   $('upcoming').innerHTML=upcoming(now).map(u=>`<div class="up ${u.h?'h':''}"><b>${u.days===1?'فردا':fa(u.days)+' روز دیگر'}</b><span>${fa(u.j.d)} ${JM[u.j.m-1]} · ${u.t}</span></div>`).join('')||'<div class="sub">چیزی در ۶۰ روز آینده نیست</div>';
-}
-function card(label,val,unit,sub,est){return `<div class="p ${est?'est':''}"><small>${label}</small><b>${val==null?'—':fa(Math.round(val))}</b><i>${unit}${sub?' · '+sub:''}</i></div>`}
-async function prices(){
-  let P=window.__P;
-  if(!P){try{const r=await fetch('prices.json?t='+Date.now(),{cache:'no-store'});if(r.ok)P=await r.json()}catch(e){}}
-  P=P||{};
-  if(!(P.usdt&&P.usdt.irt)){try{const r=await fetch('https://api.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls');const d=await r.json();const v=Object.values(d.stats)[0];P.usdt={irt:parseFloat(v.latest)/10,src:'نوبیتکس (زنده)'};P.t=P.t||new Date().toISOString()}catch(e){}}
-  if(!P.usdt&&!P.ounce){$('prices').innerHTML='<div class="sub" style="grid-column:1/3">منتظر اولین به‌روزرسانی قیمت‌ها</div>';return}
-  const ageMin=P.t?Math.round((Date.now()-Date.parse(P.t))/60000):null;
-  $('upd').innerHTML=ageMin==null||isNaN(ageMin)?'':`<span class="${ageMin>90?'stale':''}">(${ageMin<1?'همین حالا':fa(ageMin)+' دقیقه پیش'})</span>`;
-  const usd=P.usdt&&P.usdt.irt, oz=P.ounce&&P.ounce.usd;
-  const g18=(usd&&oz)?oz/31.1035*0.75*usd:null;
-  $('prices').innerHTML=
-    card('تتر',usd,'تومان',P.usdt&&P.usdt.src)+
-    card('دلار (تقریبی)',usd,'تومان','هم‌قیمت تتر',true)+
-    card('انس جهانی طلا',oz,'دلار',P.ounce&&P.ounce.src)+
-    card('طلای ۱۸ عیار (تخمینی)',g18,'تومان / گرم','از انس و دلار',true)+
-    card('سکه امامی',P.coin&&P.coin.irt,'تومان',P.coin?P.coin.src:'منبع افزوده نشده');
 }
 function loop(){tick();renderDay()}
 loop();setInterval(loop,1000);
