@@ -123,7 +123,7 @@ def main():
     except Exception:
         old = {}
     P = dict(old)
-    u = first([wallex, nobitex])
+    u = first([nobitex, wallex])
     if u:
         P['usdt'], P['t_usdt'] = round(u), now
     o = first([ounce, ounce2])
