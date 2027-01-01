@@ -6,8 +6,7 @@
 <meta name="theme-color" content="#0b1220">
 <link rel="manifest" href="manifest.json">
 <title>استعلام</title>
-<link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA1MTIgNTEyIj48ZGVmcz48bGluZWFyR3JhZGllbnQgaWQ9ImciIHgxPSIwIiB5MT0iMCIgeDI9IjEiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiNmZmU5YTMiLz48c3RvcCBvZmZzZXQ9Ii41IiBzdG9wLWNvbG9yPSIjZjBiNDI5Ii8+PHN0b3Agb2Zmc2V0PSIxIiBzdG9wLWNvbG9yPSIjYjc3OTFmIi8+PC9saW5lYXJHcmFkaWVudD48bGluZWFyR3JhZGllbnQgaWQ9ImIiIHgxPSIwIiB5MT0iMCIgeDI9IjAiIHkyPSIxIj48c3RvcCBvZmZzZXQ9IjAiIHN0b3AtY29sb3I9IiMxNDMwNWMiLz48c3RvcCBvZmZzZXQ9IjEiIHN0b3AtY29sb3I9IiMwYTFhMzMiLz48L2xpbmVhckdyYWRpZW50PjwvZGVmcz48cmVjdCB3aWR0aD0iNTEyIiBoZWlnaHQ9IjUxMiIgcng9IjExMiIgZmlsbD0idXJsKCNiKSIvPjxjaXJjbGUgY3g9IjIyMiIgY3k9IjIyMiIgcj0iMTI4IiBmaWxsPSIjMGQyMzQ3IiBzdHJva2U9InVybCgjZykiIHN0cm9rZS13aWR0aD0iMzQiLz48cGF0aCBkPSJNMTUwIDI2MiBMMTk2IDIxNCBMMjMyIDI0NCBMMjkwIDE3NiIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjMmVlNmE2IiBzdHJva2Utd2lkdGg9IjIyIiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiLz48Y2lyY2xlIGN4PSIyOTAiIGN5PSIxNzYiIHI9IjE1IiBmaWxsPSIjMmVlNmE2Ii8+PHBhdGggZD0iTTMxOCAzMTggTDQwOCA0MDgiIHN0cm9rZT0idXJsKCNnKSIgc3Ryb2tlLXdpZHRoPSI0NCIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+PC9zdmc+" type="image/svg+xml">
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#0b1220;--panel:#131d33;--panel2:#1a2744;--ink:#eef3ff;--mute:#8fa2c4;--gold:#ffc94d;--red:#ff6b6b;--f:'Vazirmatn',Tahoma,sans-serif;color-scheme:dark}
@@ -16,7 +15,7 @@ html,body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f)}
 body{padding:14px;display:flex;justify-content:center}
 main{width:100%;max-width:460px;display:flex;flex-direction:column;gap:12px}
 .brand{display:flex;align-items:center;justify-content:center;gap:10px;margin-bottom:10px}
-.brand img{width:38px;height:38px;border-radius:10px}
+.brand svg{width:38px;height:38px}
 .brand span{font-size:22px;font-weight:800;color:var(--gold)}
 .hero{background:linear-gradient(160deg,#1c2f5a,#101a31);border-radius:22px;padding:18px 16px;text-align:center}
 #clock{font-size:46px;font-weight:800;letter-spacing:1px;font-variant-numeric:tabular-nums;direction:ltr}
@@ -45,7 +44,7 @@ main{width:100%;max-width:460px;display:flex;flex-direction:column;gap:12px}
 <body>
 <main>
   <section class="hero">
-    <div class="brand"><img src="icon.svg" alt=""><span>استعلام</span></div>
+    <div class="brand"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="38" height="38"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe9a3"/><stop offset=".5" stop-color="#f0b429"/><stop offset="1" stop-color="#b7791f"/></linearGradient><linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#14305c"/><stop offset="1" stop-color="#0a1a33"/></linearGradient></defs><rect width="512" height="512" rx="112" fill="url(#b)"/><circle cx="222" cy="222" r="128" fill="#0d2347" stroke="url(#g)" stroke-width="34"/><path d="M150 262 L196 214 L232 244 L290 176" fill="none" stroke="#2ee6a6" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/><circle cx="290" cy="176" r="15" fill="#2ee6a6"/><path d="M318 318 L408 408" stroke="url(#g)" stroke-width="44" stroke-linecap="round"/></svg><span>استعلام</span></div>
     <div id="clock">--:--<small>:--</small></div>
     <div id="jd"></div>
     <div class="sub" id="dates"></div>
@@ -115,7 +114,6 @@ function renderDay(){
   const key=i.j.y+'-'+i.j.m+'-'+i.j.d;if(key===lastDay)return;lastDay=key;
   let h='';
   i.list.forEach(e=>{h+=`<div class="ev"><span class="tag ${e.h?'h':''}">${e.h?'تعطیل':'مناسبت'}</span><span>${e.t}</span></div>`});
-  if(i.friday&&!i.list.some(e=>e.h))h+=`<div class="ev"><span class="tag h">تعطیل</span><span>جمعه</span></div>`;
   if(!h)h='<div class="ev"><span class="tag">—</span><span>مناسبت رسمی ثبت‌شده‌ای نیست</span></div>';
   $('today').innerHTML=h;
   $('upcoming').innerHTML=upcoming(now).map(u=>`<div class="up ${u.h?'h':''}"><b>${u.days===1?'فردا':fa(u.days)+' روز دیگر'}</b><span>${fa(u.j.d)} ${JM[u.j.m-1]} · ${u.t}</span></div>`).join('')||'<div class="sub">چیزی در ۶۰ روز آینده نیست</div>';
